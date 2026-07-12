@@ -1,1 +1,4 @@
-./kanidm-openapi.json
+/bin/
+/dist/
+/kanidm-admin-audit.jsonl
+*.log
