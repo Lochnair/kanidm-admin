@@ -1,0 +1,68 @@
+package templates
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+	"github.com/Lochnair/kanidm-admin/v2/internal/session"
+)
+
+type LayoutData struct {
+	Title, Active, Flash, Error, Version string
+	Session                              *session.Session
+}
+type LoginData struct {
+	LayoutData
+	Step, PreAuthID, CSRF, Username, Challenge string
+	Mechanisms                                 []string
+}
+type DashboardData struct {
+	LayoutData
+	KanidmURL               string
+	Healthy                 bool
+	PeopleCount, GroupCount int
+	SessionExpiry           time.Time
+}
+type PeopleData struct {
+	LayoutData
+	People      []domain.Person
+	Query, Sort string
+}
+type PersonData struct {
+	LayoutData
+	Person        domain.Person
+	ConfirmDelete bool
+}
+type GroupsData struct {
+	LayoutData
+	Groups      []domain.Group
+	Query, Sort string
+}
+type GroupData struct {
+	LayoutData
+	Group      domain.Group
+	Candidates []domain.Person
+}
+
+func rawAttrs(attrs map[string][]string) string {
+	data, _ := json.MarshalIndent(attrs, "", "  ")
+	return string(data)
+}
+func display(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+func memberCount(values []string) string { return fmt.Sprintf("%d", len(values)) }
+func sortedAttrKeys(attrs map[string][]string) []string {
+	keys := make([]string, 0, len(attrs))
+	for key := range attrs {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
