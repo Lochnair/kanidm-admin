@@ -1,0 +1,22 @@
+:root {
+	--directory-trust: #4263eb;
+	--directory-canvas: var(--tblr-bg-surface-secondary);
+	--directory-ink: var(--tblr-body-color);
+	--tblr-primary: var(--directory-trust);
+}
+html { -webkit-font-smoothing: antialiased; }
+body { color: var(--directory-ink); background: var(--directory-canvas); }
+.navbar-brand { letter-spacing: -.02em; font-weight: 700; }
+.primary-nav { order: 3; width: 100%; justify-content: center; margin-top: .5rem; }
+.operator-nav { order: 2; }
+@media (min-width: 768px) {
+	.primary-nav { order: 2; width: auto; margin-top: 0; }
+	.operator-nav { order: 3; }
+}
+.page-title { text-wrap: balance; letter-spacing: -.02em; }
+.h1, .h2, code { font-variant-numeric: tabular-nums; }
+.raw-attrs { max-height: 24rem; overflow: auto; }
+.required::after { content: " *"; color: var(--tblr-danger); }
+.content-narrow { max-width: 52rem; }
+.skip-link { position: absolute; left: -9999px; }
+.skip-link:focus { left: 1rem; top: 1rem; z-index: 2000; }
