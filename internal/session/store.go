@@ -1,0 +1,131 @@
+package session
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"sync"
+	"time"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/auth"
+)
+
+const CookieName = "kanidm_admin_session"
+const PreAuthCookieName = "kanidm_admin_preauth"
+
+type Session struct {
+	ID, Token, UserUUID, Principal, DisplayName, CSRF string
+	CreatedAt, LastActivity, AbsoluteExpiry           time.Time
+}
+type PreAuth struct {
+	ID, CSRF             string
+	Flow                 auth.Flow
+	CreatedAt, ExpiresAt time.Time
+}
+
+type Store struct {
+	mu                         sync.RWMutex
+	sessions                   map[string]Session
+	preauth                    map[string]PreAuth
+	idle, absolute, preauthTTL time.Duration
+	now                        func() time.Time
+}
+
+func New(idle, absolute, preauthTTL time.Duration) *Store {
+	return &Store{sessions: map[string]Session{}, preauth: map[string]PreAuth{}, idle: idle, absolute: absolute, preauthTTL: preauthTTL, now: time.Now}
+}
+func random() (string, error) {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func (s *Store) NewSession(token, uuid, principal, display string) (Session, error) {
+	id, err := random()
+	if err != nil {
+		return Session{}, err
+	}
+	csrf, err := random()
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.now()
+	item := Session{ID: id, Token: token, UserUUID: uuid, Principal: principal, DisplayName: display, CSRF: csrf, CreatedAt: now, LastActivity: now, AbsoluteExpiry: now.Add(s.absolute)}
+	s.mu.Lock()
+	s.sessions[id] = item
+	s.mu.Unlock()
+	return item, nil
+}
+func (s *Store) Get(id string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.sessions[id]
+	if !ok {
+		return Session{}, false
+	}
+	now := s.now()
+	if now.After(item.AbsoluteExpiry) || now.Sub(item.LastActivity) > s.idle {
+		delete(s.sessions, id)
+		return Session{}, false
+	}
+	item.LastActivity = now
+	s.sessions[id] = item
+	return item, true
+}
+func (s *Store) Delete(id string) { s.mu.Lock(); delete(s.sessions, id); s.mu.Unlock() }
+func (s *Store) NewPreAuth(flow auth.Flow) (PreAuth, error) {
+	id, err := random()
+	if err != nil {
+		return PreAuth{}, err
+	}
+	csrf, err := random()
+	if err != nil {
+		return PreAuth{}, err
+	}
+	now := s.now()
+	item := PreAuth{ID: id, CSRF: csrf, Flow: flow, CreatedAt: now, ExpiresAt: now.Add(s.preauthTTL)}
+	s.mu.Lock()
+	s.preauth[id] = item
+	s.mu.Unlock()
+	return item, nil
+}
+func (s *Store) GetPreAuth(id string) (PreAuth, bool) {
+	s.mu.RLock()
+	item, ok := s.preauth[id]
+	s.mu.RUnlock()
+	if !ok || s.now().After(item.ExpiresAt) {
+		s.DeletePreAuth(id)
+		return PreAuth{}, false
+	}
+	return item, true
+}
+func (s *Store) PutPreAuth(item PreAuth) { s.mu.Lock(); s.preauth[item.ID] = item; s.mu.Unlock() }
+func (s *Store) DeletePreAuth(id string) { s.mu.Lock(); delete(s.preauth, id); s.mu.Unlock() }
+func (s *Store) Cleanup() {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, item := range s.sessions {
+		if now.After(item.AbsoluteExpiry) || now.Sub(item.LastActivity) > s.idle {
+			delete(s.sessions, id)
+		}
+	}
+	for id, item := range s.preauth {
+		if now.After(item.ExpiresAt) {
+			delete(s.preauth, id)
+		}
+	}
+}
+func (s *Store) RunCleanup(stop <-chan struct{}) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.Cleanup()
+		case <-stop:
+			return
+		}
+	}
+}
