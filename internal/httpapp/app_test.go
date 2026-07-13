@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -157,19 +158,152 @@ func browser(t *testing.T) *http.Client {
 }
 func postForm(t *testing.T, client *http.Client, target, origin string, values url.Values) *http.Response {
 	t.Helper()
+	return postFormHeaders(t, client, target, "", origin, "", values)
+}
+func postFormHeaders(t *testing.T, client *http.Client, target, host, origin, secFetchSite string, values url.Values) *http.Response {
+	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(values.Encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if host != "" {
+		req.Host = host
+	}
 	if origin != "" {
 		req.Header.Set("Origin", origin)
+	}
+	if secFetchSite != "" {
+		req.Header.Set("Sec-Fetch-Site", secFetchSite)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return resp
+}
+
+func TestOriginGuardLoopbackCompatibility(t *testing.T) {
+	defaultConfig := config.Config{Listen: "127.0.0.1:8080"}
+	tests := []struct {
+		name         string
+		cfg          config.Config
+		origin       string
+		host         string
+		secFetchSite string
+		remoteAddr   string
+		trustedCIDR  string
+		want         int
+	}{
+		{name: "exact expected origin", cfg: defaultConfig, origin: "http://127.0.0.1:8080", host: "mismatched.example", want: http.StatusNoContent},
+		{name: "incorrect concrete origin", cfg: defaultConfig, origin: "https://evil.example", host: "127.0.0.1:8080", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "Firefox null origin", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", secFetchSite: "same-origin", want: http.StatusNoContent},
+		{name: "missing origin", cfg: defaultConfig, host: "127.0.0.1:8080", secFetchSite: "same-origin", want: http.StatusNoContent},
+		{name: "localhost effective origin", cfg: config.Config{Listen: "127.0.0.1:8080", ExternalURL: "http://localhost:8080"}, origin: "null", host: "localhost:8080", secFetchSite: "same-origin", want: http.StatusNoContent},
+		{name: "IPv6 loopback", cfg: config.Config{Listen: "[::1]:8080"}, origin: "null", host: "[::1]:8080", secFetchSite: "same-origin", want: http.StatusNoContent},
+		{name: "implicit HTTP port", cfg: config.Config{Listen: "127.0.0.1:80"}, origin: "null", host: "127.0.0.1", secFetchSite: "same-origin", want: http.StatusNoContent},
+		{name: "cross-site", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", secFetchSite: "cross-site", want: http.StatusForbidden},
+		{name: "same-site", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", secFetchSite: "same-site", want: http.StatusForbidden},
+		{name: "none", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", secFetchSite: "none", want: http.StatusForbidden},
+		{name: "missing Sec-Fetch-Site", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", want: http.StatusForbidden},
+		{name: "mismatched Host", cfg: defaultConfig, origin: "null", host: "localhost:8080", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "unspecified IPv4 listener", cfg: config.Config{Listen: "0.0.0.0:8080", ExternalURL: "http://127.0.0.1:8080"}, origin: "null", host: "127.0.0.1:8080", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "unspecified IPv6 listener", cfg: config.Config{Listen: "[::]:8080", ExternalURL: "http://[::1]:8080"}, origin: "null", host: "[::1]:8080", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "LAN listener", cfg: config.Config{Listen: "192.168.1.10:8080", ExternalURL: "http://127.0.0.1:8080"}, origin: "null", host: "127.0.0.1:8080", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "trusted reverse proxy", cfg: defaultConfig, origin: "null", host: "127.0.0.1:8080", secFetchSite: "same-origin", remoteAddr: "127.0.0.1:1234", trustedCIDR: "127.0.0.0/8", want: http.StatusForbidden},
+		{name: "hosted HTTPS external URL", cfg: config.Config{Listen: "127.0.0.1:8080", ExternalURL: "https://panel.example.test"}, origin: "null", host: "panel.example.test", secFetchSite: "same-origin", want: http.StatusForbidden},
+		{name: "non-loopback HTTP external URL", cfg: config.Config{Listen: "127.0.0.1:8080", ExternalURL: "http://panel.example.test"}, origin: "null", host: "panel.example.test", secFetchSite: "same-origin", want: http.StatusForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			a := &App{cfg: tc.cfg, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+			if tc.trustedCIDR != "" {
+				_, network, err := net.ParseCIDR(tc.trustedCIDR)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.trusted = []*net.IPNet{network}
+			}
+			handler := a.requestIDs(a.originGuard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
+			req := httptest.NewRequest(http.MethodPost, "http://server.test/mutate", nil)
+			req.Host = tc.host
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.secFetchSite != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
+			}
+			if tc.remoteAddr != "" {
+				req.RemoteAddr = tc.remoteAddr
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status %d, want %d", rec.Code, tc.want)
+			}
+			if tc.want == http.StatusForbidden {
+				logText := logs.String()
+				for _, field := range []string{`"request_id"`, `"method":"POST"`, `"path":"/mutate"`, `"origin"`, `"expected_origin"`, `"host"`, `"sec_fetch_site"`} {
+					if !strings.Contains(logText, field) {
+						t.Fatalf("origin rejection log missing %s: %s", field, logText)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestLoopbackOriginCompatibilityDoesNotBypassCSRF(t *testing.T) {
+	ks, _ := fakeKanidm(t)
+	defer ks.Close()
+	p := newPanel(t, ks.URL, audit.New("", true))
+	defer p.server.Close()
+
+	client := browser(t)
+	_, item := login(t, p, client, "alice")
+	resp := postFormHeaders(t, client, p.server.URL+"/logout", "127.0.0.1:8080", "null", "same-origin", url.Values{"csrf": {"wrong"}})
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "CSRF validation failed") {
+		t.Fatalf("protected CSRF response: %d %s", resp.StatusCode, body)
+	}
+	if _, ok := p.store.Get(item.ID); !ok {
+		t.Fatal("session was removed after rejected CSRF")
+	}
+}
+
+func TestLoopbackOriginCompatibilityKeepsLoginPreAuthCSRF(t *testing.T) {
+	ks, _ := fakeKanidm(t)
+	defer ks.Close()
+	p := newPanel(t, ks.URL, audit.New("", true))
+	defer p.server.Close()
+	client := browser(t)
+	resp, err := client.Get(p.server.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	resp = postFormHeaders(t, client, p.server.URL+"/login/start", "127.0.0.1:8080", "null", "same-origin", url.Values{"username": {"alice"}, "csrf": {"wrong"}})
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "request validation failed") {
+		t.Fatalf("pre-auth CSRF response: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	a := &App{}
+	rec := httptest.NewRecorder()
+	a.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://panel.test/", nil))
+	if got := rec.Header().Get("Referrer-Policy"); got != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q", got)
+	}
+	wantCSP := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
+		t.Fatalf("Content-Security-Policy changed: %q", got)
+	}
 }
 func login(t *testing.T, p testPanel, client *http.Client, name string) (*http.Cookie, session.Session) {
 	t.Helper()

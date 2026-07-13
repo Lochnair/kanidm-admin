@@ -171,7 +171,7 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		}
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), publickey-credentials-create=(self)")
 		next.ServeHTTP(w, r)
 	})
@@ -179,13 +179,58 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 func (a *App) originGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if r.Header.Get("Origin") != a.cfg.Origin() {
+			origin := r.Header.Get("Origin")
+			expected := a.cfg.Origin()
+			if origin != expected && !a.loopbackOriginCompatible(r, origin, expected) {
+				a.logger.Warn("request origin validation failed", "request_id", rid(r), "method", r.Method, "path", r.URL.Path, "origin", origin, "expected_origin", expected, "host", r.Host, "sec_fetch_site", r.Header.Get("Sec-Fetch-Site"))
 				a.errorText(w, http.StatusForbidden, "Request origin validation failed")
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+func (a *App) loopbackOriginCompatible(r *http.Request, origin, expected string) bool {
+	if origin != "" && origin != "null" || r.Header.Get("Sec-Fetch-Site") != "same-origin" || a.isTrustedProxy(r) {
+		return false
+	}
+	listenHost, _, err := net.SplitHostPort(a.cfg.Listen)
+	if err != nil {
+		return false
+	}
+	listenIP := net.ParseIP(listenHost)
+	if listenIP == nil || !listenIP.IsLoopback() {
+		return false
+	}
+	effective, err := url.Parse(expected)
+	if err != nil || effective.Scheme != "http" {
+		return false
+	}
+	switch effective.Hostname() {
+	case "127.0.0.1", "::1", "localhost":
+		requestHost, requestPort, ok := httpHostPort(r.Host, "80")
+		expectedPort := effective.Port()
+		if expectedPort == "" {
+			expectedPort = "80"
+		}
+		return ok && requestHost == effective.Hostname() && requestPort == expectedPort
+	default:
+		return false
+	}
+}
+func httpHostPort(authority, defaultPort string) (string, string, bool) {
+	host, port, err := net.SplitHostPort(authority)
+	if err == nil {
+		return host, port, true
+	}
+	if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
+		host = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]")
+	} else if strings.Contains(authority, ":") {
+		return "", "", false
+	} else {
+		host = authority
+	}
+	return host, defaultPort, host != ""
 }
 func (a *App) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -714,14 +759,7 @@ func (a *App) clientIP(r *http.Request) string {
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	ip := net.ParseIP(host)
-	trusted := false
-	for _, network := range a.trusted {
-		if ip != nil && network.Contains(ip) {
-			trusted = true
-			break
-		}
-	}
+	trusted := a.isTrustedProxy(r)
 	if trusted {
 		chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 		for index := len(chain) - 1; index >= 0; index-- {
@@ -743,6 +781,20 @@ func (a *App) clientIP(r *http.Request) string {
 		}
 	}
 	return host
+}
+
+func (a *App) isTrustedProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	for _, network := range a.trusted {
+		if ip != nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 type loginLimiter struct {
