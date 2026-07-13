@@ -15,6 +15,7 @@ const PreAuthCookieName = "kanidm_admin_preauth"
 type Session struct {
 	ID, Token, UserUUID, Principal, DisplayName, CSRF string
 	CreatedAt, LastActivity, AbsoluteExpiry           time.Time
+	RecentAuthAt                                      time.Time
 }
 type PreAuth struct {
 	ID, CSRF             string
@@ -74,6 +75,23 @@ func (s *Store) Get(id string) (Session, bool) {
 	return item, true
 }
 func (s *Store) Delete(id string) { s.mu.Lock(); delete(s.sessions, id); s.mu.Unlock() }
+func (s *Store) MarkRecentAuth(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+	item.RecentAuthAt = s.now()
+	s.sessions[id] = item
+	return true
+}
+func (s *Store) IsRecentAuth(id string, window time.Duration) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	item, ok := s.sessions[id]
+	return ok && !item.RecentAuthAt.IsZero() && s.now().Sub(item.RecentAuthAt) <= window
+}
 func (s *Store) NewPreAuth(flow auth.Flow) (PreAuth, error) {
 	id, err := random()
 	if err != nil {
