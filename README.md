@@ -20,8 +20,12 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - SSH public-key validation and local SHA-256 fingerprints for people and service accounts
 - Unix extension for people, groups, and service accounts without Unix-password controls
 - Per-session five-minute recent reauthentication for sensitive actions
+- Person credential status and native Kanidm recovery-link/email intents
+- Optional transactional administrator-assisted password, TOTP, backup-code, and passkey updates
+- Kanidm user-session listing and revocation
+- Recycle-bin inspection and restoration
 
-Email is displayed when Kanidm returns `mail`, but editing it is intentionally omitted. The panel does not set passwords, generate service-account passwords, edit arbitrary attributes, expose raw endpoints, manage Unix passwords, or provide recycle-bin recovery.
+Email is displayed when Kanidm returns `mail`, but editing it is intentionally omitted. Administrator-assisted credential changes are disabled by default; native Kanidm recovery intents are the recommended recovery path. The panel does not generate service-account passwords, edit arbitrary attributes, expose raw endpoints, or manage Unix passwords.
 
 ## Authentication and isolation
 
@@ -133,5 +137,9 @@ The runtime is distroless and non-root. Mount the audit directory writable and m
 13. Add/remove an Ed25519 SSH key on a test person and service account; compare the fingerprint with `ssh-keygen -lf`.
 14. Extend temporary person, group, and service-account entries with Unix attributes and confirm returned values.
 15. Use two browser profiles and confirm recent authentication and secret responses never cross sessions.
+16. Create a native recovery link and verify it targets the configured Kanidm `/ui/reset` page and is not revealable again.
+17. With assisted updates explicitly enabled, stage and cancel a test-account credential change, then stage and commit one while physically controlling the test account.
+18. List and revoke a disposable Kanidm user session; verify current-session revocation immediately logs the panel out.
+19. Delete and restore a disposable entry through Recycle Bin.
 
-See [architecture](docs/architecture.md), [security](docs/security.md), [OAuth2 administration](docs/oauth2.md), and [service accounts, SSH, and Unix](docs/service-accounts.md). The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.10.3.json`.
+See [architecture](docs/architecture.md), [security](docs/security.md), [credential administration](docs/credentials.md), [session administration](docs/sessions.md), [recycle-bin restoration](docs/recycle-bin.md), [OAuth2 administration](docs/oauth2.md), and [service accounts, SSH, and Unix](docs/service-accounts.md). The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.10.3.json`.
