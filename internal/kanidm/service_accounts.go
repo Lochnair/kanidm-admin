@@ -1,0 +1,68 @@
+package kanidm
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+)
+
+func (c *Client) ListServiceAccounts(ctx context.Context, token string) ([]domain.ServiceAccount, error) {
+	var entries []domain.Entry
+	_, err := c.do(ctx, http.MethodGet, "/v1/service_account", token, nil, &entries)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ServiceAccount, 0, len(entries))
+	for _, entry := range entries {
+		item, err := domain.ServiceAccountFromEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+func (c *Client) GetServiceAccount(ctx context.Context, token, id string) (*domain.ServiceAccount, error) {
+	var entry *domain.Entry
+	_, err := c.do(ctx, http.MethodGet, "/v1/service_account/"+escape(id), token, nil, &entry)
+	if err != nil || entry == nil {
+		return nil, err
+	}
+	item, err := domain.ServiceAccountFromEntry(*entry)
+	return &item, err
+}
+func (c *Client) CreateServiceAccount(ctx context.Context, token string, input domain.CreateServiceAccountInput) error {
+	body := domain.Entry{Attrs: map[string][]string{"name": {input.Name}, "displayname": {input.DisplayName}, "entry_managed_by": {input.ManagedBy}}}
+	_, err := c.do(ctx, http.MethodPost, "/v1/service_account", token, body, nil)
+	return err
+}
+func (c *Client) UpdateServiceAccount(ctx context.Context, token, id string, input domain.UpdateServiceAccountInput) error {
+	attrs := map[string][]string{}
+	if input.DisplayName != "" {
+		attrs["displayname"] = []string{input.DisplayName}
+	}
+	if input.ManagedBy != "" {
+		attrs["entry_managed_by"] = []string{input.ManagedBy}
+	}
+	_, err := c.do(ctx, http.MethodPatch, "/v1/service_account/"+escape(id), token, domain.Entry{Attrs: attrs}, nil)
+	return err
+}
+func (c *Client) DeleteServiceAccount(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id), token, nil, nil)
+	return err
+}
+func (c *Client) ListServiceAccountTokens(ctx context.Context, token, id string) ([]domain.ServiceAccountToken, error) {
+	var result []domain.ServiceAccountToken
+	_, err := c.do(ctx, http.MethodGet, "/v1/service_account/"+escape(id)+"/_api_token", token, nil, &result)
+	return result, err
+}
+func (c *Client) CreateServiceAccountToken(ctx context.Context, token, id string, input domain.CreateServiceAccountTokenInput) (string, error) {
+	var secret string
+	_, err := c.do(ctx, http.MethodPost, "/v1/service_account/"+escape(id)+"/_api_token", token, input, &secret)
+	return secret, err
+}
+func (c *Client) DeleteServiceAccountToken(ctx context.Context, token, id, tokenID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id)+"/_api_token/"+escape(tokenID), token, nil, nil)
+	return err
+}
