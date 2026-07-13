@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,12 +88,19 @@ func (c *Client) endpoint(path string) string {
 
 func (c *Client) do(ctx context.Context, method, path, token string, body any, out any) (*http.Response, error) {
 	var reader io.Reader
+	var encoded []byte
 	if body != nil {
-		encoded, err := json.Marshal(body)
+		var err error
+		encoded, err = json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
 		reader = bytes.NewReader(encoded)
+		defer func() {
+			for i := range encoded {
+				encoded[i] = 0
+			}
+		}()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(path), reader)
 	if err != nil {
@@ -161,6 +169,11 @@ func (c *Client) AuthStep(ctx context.Context, flowToken string, step any) (Auth
 	if err != nil {
 		return AuthResponse{}, "", err
 	}
+	defer func() {
+		for i := range body {
+			body[i] = 0
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("/v1/auth"), bytes.NewReader(body))
 	if err != nil {
 		return AuthResponse{}, "", err
@@ -206,7 +219,8 @@ func (c *Client) Logout(ctx context.Context, token string) error {
 	return err
 }
 
-func escape(id string) string { return url.PathEscape(id) }
+func escape(id string) string        { return url.PathEscape(id) }
+func formatUint(value uint64) string { return strconv.FormatUint(value, 10) }
 func (c *Client) ListPeople(ctx context.Context, token string) ([]domain.Person, error) {
 	var entries []domain.Entry
 	_, err := c.do(ctx, http.MethodGet, "/v1/person", token, nil, &entries)

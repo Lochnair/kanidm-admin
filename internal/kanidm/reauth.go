@@ -14,6 +14,11 @@ func (c *Client) authPost(ctx context.Context, path, token, flow string, body an
 	if err != nil {
 		return AuthResponse{}, "", err
 	}
+	defer func() {
+		for i := range encoded {
+			encoded[i] = 0
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), bytes.NewReader(encoded))
 	if err != nil {
 		return AuthResponse{}, "", err
