@@ -10,10 +10,12 @@ import (
 func TestSensitiveAttributesAreRedacted(t *testing.T) {
 	var out bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{ReplaceAttr: ReplaceAttr}))
-	logger.Info("auth", "password", "hunter2", "authorization", "Bearer secret", "user", "alice", "session_idle_timeout", "30m")
+	logger.Info("auth", "password", "hunter2", "authorization", "Bearer secret", "totp_secret", "BASE32VALUE", "backup_codes", "code-one", "webauthn_response", "attestation", "challenge", "challenge-value", "clientDataJSON", "client-data", "rawId", "raw-id", "flow_id", "opaque-flow", "user", "alice", "session_idle_timeout", "30m")
 	text := out.String()
-	if strings.Contains(text, "hunter2") || strings.Contains(text, "secret") {
-		t.Fatalf("secret leaked: %s", text)
+	for _, value := range []string{"hunter2", "Bearer secret", "BASE32VALUE", "code-one", "attestation", "challenge-value", "client-data", "raw-id", "opaque-flow"} {
+		if strings.Contains(text, value) {
+			t.Fatalf("secret leaked: %s", text)
+		}
 	}
 	if !strings.Contains(text, "alice") || !strings.Contains(text, "[REDACTED]") {
 		t.Fatalf("unexpected log: %s", text)

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var sensitive = []string{"password", "totp", "token", "authorization", "cookie", "csrf"}
+var sensitive = []string{"password", "totp", "token", "authorization", "cookie", "csrf", "secret", "backup_code", "backupcode", "webauthn", "credential_payload", "challenge", "attestation", "clientdata", "rawid", "recovery_url", "uat", "flow_id"}
 
 func RedactText(value string) string {
 	lower := strings.ToLower(value)
