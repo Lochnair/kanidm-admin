@@ -15,7 +15,7 @@ func safeReturn(value string) string {
 	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\r\n") {
 		return "/"
 	}
-	for _, prefix := range []string{"/oauth2", "/service-accounts"} {
+	for _, prefix := range []string{"/oauth2", "/service-accounts", "/people", "/credential-updates", "/recycle-bin"} {
 		if value == prefix || strings.HasPrefix(value, prefix+"/") {
 			return value
 		}
@@ -41,6 +41,8 @@ func (a *App) reauthenticate(w http.ResponseWriter, r *http.Request) {
 	item := current(r)
 	returnTo := safeReturn(r.FormValue("return"))
 	password, totp := r.FormValue("password"), strings.TrimSpace(r.FormValue("totp"))
+	r.Form.Set("password", "")
+	r.Form.Set("totp", "")
 	if password == "" {
 		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
 		data.Error = "Password is required."
