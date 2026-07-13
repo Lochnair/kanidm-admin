@@ -34,6 +34,8 @@ type PeopleData struct {
 type PersonData struct {
 	LayoutData
 	Person        domain.Person
+	SSHKeys       []domain.SSHKey
+	Unix          domain.UnixAccountAttributes
 	ConfirmDelete bool
 }
 type GroupsData struct {
@@ -45,6 +47,38 @@ type GroupData struct {
 	LayoutData
 	Group      domain.Group
 	Candidates []domain.Person
+	Unix       domain.UnixGroupAttributes
+}
+
+type OAuth2ClientsData struct {
+	LayoutData
+	Clients     []domain.OAuth2Client
+	Query, Sort string
+}
+type OAuth2ClientData struct {
+	LayoutData
+	Client domain.OAuth2Client
+	Groups []domain.Group
+}
+type ServiceAccountsData struct {
+	LayoutData
+	Accounts    []domain.ServiceAccount
+	Query, Sort string
+}
+type ServiceAccountData struct {
+	LayoutData
+	Account domain.ServiceAccount
+	Tokens  []domain.ServiceAccountToken
+	Groups  []domain.Group
+}
+type ReauthData struct {
+	LayoutData
+	ReturnTo string
+}
+type SecretData struct {
+	LayoutData
+	Kind, Secret, BackURL string
+	OneTime               bool
 }
 
 func rawAttrs(attrs map[string][]string) string {
