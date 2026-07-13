@@ -27,3 +27,24 @@ func TestRequiresAdmissionGate(t *testing.T) {
 		t.Fatal("expected missing admission gate rejection")
 	}
 }
+
+func TestAssistedCredentialUpdatesDefaultDisabledAndExplicitEnable(t *testing.T) {
+	t.Setenv("KANIDM_ADMIN_KANIDM_URL", "https://idm.example.test")
+	t.Setenv("KANIDM_ADMIN_ALLOWED_PRINCIPALS", "admin")
+	t.Setenv("KANIDM_ADMIN_ENABLE_ASSISTED_CREDENTIAL_UPDATES", "false")
+	c, err := Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.EnableAssistedCredentialUpdates {
+		t.Fatal("assisted updates enabled by default")
+	}
+	t.Setenv("KANIDM_ADMIN_ENABLE_ASSISTED_CREDENTIAL_UPDATES", "true")
+	c, err = Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.EnableAssistedCredentialUpdates {
+		t.Fatal("explicit assisted update flag ignored")
+	}
+}

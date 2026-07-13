@@ -48,7 +48,7 @@ func main() {
 		level = slog.LevelInfo
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level, ReplaceAttr: logsafe.ReplaceAttr}))
-	logger.Info("starting kanidm-admin", "version", version, "listen", cfg.Listen, "external_url", cfg.ExternalURL, "kanidm_url", cfg.KanidmURL, "allowed_principals", cfg.AllowedPrincipals, "allowed_groups", cfg.AllowedGroups, "session_idle_timeout", cfg.SessionIdleTimeout, "session_absolute_timeout", cfg.SessionAbsoluteTimeout, "audit_log", cfg.AuditLog, "audit_disabled", cfg.AuditDisabled, "trusted_proxy_cidrs", cfg.TrustedProxyCIDRs, "custom_ca", cfg.CAFile != "", "direct_tls", cfg.TLSCert != "", "insecure_http", cfg.InsecureHTTP, "insecure_skip_verify", cfg.InsecureSkipVerify)
+	logger.Info("starting kanidm-admin", "version", version, "listen", cfg.Listen, "external_url", cfg.ExternalURL, "kanidm_url", cfg.KanidmURL, "allowed_principals", cfg.AllowedPrincipals, "allowed_groups", cfg.AllowedGroups, "session_idle_timeout", cfg.SessionIdleTimeout, "session_absolute_timeout", cfg.SessionAbsoluteTimeout, "audit_log", cfg.AuditLog, "audit_disabled", cfg.AuditDisabled, "assisted_credential_updates", cfg.EnableAssistedCredentialUpdates, "trusted_proxy_cidrs", cfg.TrustedProxyCIDRs, "custom_ca", cfg.CAFile != "", "direct_tls", cfg.TLSCert != "", "insecure_http", cfg.InsecureHTTP, "insecure_skip_verify", cfg.InsecureSkipVerify)
 	if cfg.InsecureHTTP || cfg.InsecureSkipVerify {
 		logger.Warn("unsafe development override enabled", "insecure_http", cfg.InsecureHTTP, "insecure_skip_verify", cfg.InsecureSkipVerify)
 	}
@@ -65,6 +65,7 @@ func main() {
 		logger.Error("application initialization failed", "error", err)
 		os.Exit(2)
 	}
+	go app.RunCredentialCleanup(stopCleanup)
 	server := &http.Server{Addr: cfg.Listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 1 << 20}
 	errCh := make(chan error, 1)
 	go func() {
@@ -82,6 +83,9 @@ func main() {
 	case err := <-errCh:
 		if err != nil && err != http.ErrServerClosed {
 			logger.Error("HTTP server stopped", "error", err)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			app.CloseCredentialFlows(ctx)
+			cancel()
 			close(stopCleanup)
 			os.Exit(1)
 		}
@@ -91,6 +95,7 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
 	}
+	app.CloseCredentialFlows(ctx)
 	close(stopCleanup)
 	logger.Info("kanidm-admin stopped")
 }

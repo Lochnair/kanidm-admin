@@ -76,6 +76,7 @@ Environment variables have matching kebab-case command-line flags (for example `
 | `KANIDM_ADMIN_PREAUTH_TIMEOUT` | `5m` | Incomplete-login expiry |
 | `KANIDM_ADMIN_AUDIT_LOG` | `kanidm-admin-audit.jsonl` | Append-only JSONL path |
 | `KANIDM_ADMIN_AUDIT_DISABLED` | `false` | Development-only audit disable |
+| `KANIDM_ADMIN_ENABLE_ASSISTED_CREDENTIAL_UPDATES` | `false` | Enable advanced transactional administrator-assisted credential changes |
 | `KANIDM_ADMIN_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `KANIDM_ADMIN_TRUSTED_PROXY_CIDRS` | empty | Direct peers trusted for forwarded client IP |
 | `KANIDM_ADMIN_CA_FILE` | empty | Additional CA PEM |

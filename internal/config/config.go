@@ -13,10 +13,10 @@ import (
 )
 
 type Config struct {
-	Listen, ExternalURL, KanidmURL, AuditLog, LogLevel, CAFile, TLSCert, TLSKey string
-	AllowedPrincipals, AllowedGroups, TrustedProxyCIDRs                         []string
-	SessionIdleTimeout, SessionAbsoluteTimeout, PreAuthTimeout                  time.Duration
-	InsecureHTTP, InsecureSkipVerify, AuditDisabled                             bool
+	Listen, ExternalURL, KanidmURL, AuditLog, LogLevel, CAFile, TLSCert, TLSKey      string
+	AllowedPrincipals, AllowedGroups, TrustedProxyCIDRs                              []string
+	SessionIdleTimeout, SessionAbsoluteTimeout, PreAuthTimeout                       time.Duration
+	InsecureHTTP, InsecureSkipVerify, AuditDisabled, EnableAssistedCredentialUpdates bool
 }
 
 func env(name, fallback string) string {
@@ -37,7 +37,7 @@ func csv(value string) []string {
 func boolEnv(name string) bool { value, _ := strconv.ParseBool(env(name, "false")); return value }
 
 func Load(args []string) (Config, error) {
-	c := Config{Listen: env("KANIDM_ADMIN_LISTEN", "127.0.0.1:8080"), ExternalURL: env("KANIDM_ADMIN_EXTERNAL_URL", ""), KanidmURL: env("KANIDM_ADMIN_KANIDM_URL", ""), AuditLog: env("KANIDM_ADMIN_AUDIT_LOG", "kanidm-admin-audit.jsonl"), LogLevel: env("KANIDM_ADMIN_LOG_LEVEL", "info"), CAFile: env("KANIDM_ADMIN_CA_FILE", ""), TLSCert: env("KANIDM_ADMIN_TLS_CERT", ""), TLSKey: env("KANIDM_ADMIN_TLS_KEY", ""), AllowedPrincipals: csv(env("KANIDM_ADMIN_ALLOWED_PRINCIPALS", "")), AllowedGroups: csv(env("KANIDM_ADMIN_ALLOWED_GROUPS", "")), TrustedProxyCIDRs: csv(env("KANIDM_ADMIN_TRUSTED_PROXY_CIDRS", "")), InsecureHTTP: boolEnv("KANIDM_ADMIN_INSECURE_HTTP"), InsecureSkipVerify: boolEnv("KANIDM_ADMIN_INSECURE_SKIP_VERIFY"), AuditDisabled: boolEnv("KANIDM_ADMIN_AUDIT_DISABLED")}
+	c := Config{Listen: env("KANIDM_ADMIN_LISTEN", "127.0.0.1:8080"), ExternalURL: env("KANIDM_ADMIN_EXTERNAL_URL", ""), KanidmURL: env("KANIDM_ADMIN_KANIDM_URL", ""), AuditLog: env("KANIDM_ADMIN_AUDIT_LOG", "kanidm-admin-audit.jsonl"), LogLevel: env("KANIDM_ADMIN_LOG_LEVEL", "info"), CAFile: env("KANIDM_ADMIN_CA_FILE", ""), TLSCert: env("KANIDM_ADMIN_TLS_CERT", ""), TLSKey: env("KANIDM_ADMIN_TLS_KEY", ""), AllowedPrincipals: csv(env("KANIDM_ADMIN_ALLOWED_PRINCIPALS", "")), AllowedGroups: csv(env("KANIDM_ADMIN_ALLOWED_GROUPS", "")), TrustedProxyCIDRs: csv(env("KANIDM_ADMIN_TRUSTED_PROXY_CIDRS", "")), InsecureHTTP: boolEnv("KANIDM_ADMIN_INSECURE_HTTP"), InsecureSkipVerify: boolEnv("KANIDM_ADMIN_INSECURE_SKIP_VERIFY"), AuditDisabled: boolEnv("KANIDM_ADMIN_AUDIT_DISABLED"), EnableAssistedCredentialUpdates: boolEnv("KANIDM_ADMIN_ENABLE_ASSISTED_CREDENTIAL_UPDATES")}
 	var err error
 	if c.SessionIdleTimeout, err = time.ParseDuration(env("KANIDM_ADMIN_SESSION_IDLE_TIMEOUT", "30m")); err != nil {
 		return c, fmt.Errorf("session idle timeout: %w", err)
@@ -60,6 +60,7 @@ func Load(args []string) (Config, error) {
 	fs.BoolVar(&c.InsecureHTTP, "insecure-http", c.InsecureHTTP, "allow unsafe non-loopback HTTP")
 	fs.BoolVar(&c.InsecureSkipVerify, "insecure-skip-verify", c.InsecureSkipVerify, "disable Kanidm TLS verification")
 	fs.BoolVar(&c.AuditDisabled, "audit-disabled", c.AuditDisabled, "disable local audit logging for development")
+	fs.BoolVar(&c.EnableAssistedCredentialUpdates, "enable-assisted-credential-updates", c.EnableAssistedCredentialUpdates, "enable advanced administrator-assisted credential updates")
 	principals := strings.Join(c.AllowedPrincipals, ",")
 	groups := strings.Join(c.AllowedGroups, ",")
 	proxies := strings.Join(c.TrustedProxyCIDRs, ",")
