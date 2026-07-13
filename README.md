@@ -4,7 +4,7 @@ kanidm-admin is a small, security-conscious web panel for routine Kanidm 1.10.3 
 
 It is not a general IAM platform, Keycloak/authentik replacement, REST explorer, local identity database, or credential-management tool.
 
-## Phase 1
+## Features
 
 - Native Kanidm stepped login: password and password + TOTP
 - Exact principal/SPN and group admission gates
@@ -15,8 +15,13 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - CSRF and Origin protection on mutations
 - Append-only JSONL supplemental mutation audit
 - Embedded Tabler 1.4.0 and HTMX 2.0.10; no runtime CDN or Node dependency
+- OAuth2/OIDC public and confidential client administration with scopes, claims, redirects, deliberate secret reveal, and deletion
+- Service-account administration with one-time API-token generation and revocation
+- SSH public-key validation and local SHA-256 fingerprints for people and service accounts
+- Unix extension for people, groups, and service accounts without Unix-password controls
+- Per-session five-minute recent reauthentication for sensitive actions
 
-Email is displayed when Kanidm returns `mail`, but editing it is intentionally omitted. The panel does not set passwords, create credentials, edit arbitrary attributes, expose raw endpoints, manage service accounts, or provide recycle-bin recovery.
+Email is displayed when Kanidm returns `mail`, but editing it is intentionally omitted. The panel does not set passwords, generate service-account passwords, edit arbitrary attributes, expose raw endpoints, manage Unix passwords, or provide recycle-bin recovery.
 
 ## Authentication and isolation
 
@@ -122,5 +127,10 @@ The runtime is distroless and non-root. Mount the audit directory writable and m
 8. Cause a Kanidm ACL denial and verify the panel shows a permission error.
 9. Make the audit path unwritable and verify reads continue while a mutation is blocked.
 10. Inspect structured/application audit logs and browser storage; verify credentials, UATs, session IDs, and CSRF values are absent.
+11. Create temporary public and confidential OAuth2 clients; verify strict redirects, mappings, deliberate secret reveal, and cleanup.
+12. Create a temporary service account; generate a short-lived read-only API token, copy it once, revoke by UUID, and delete the account.
+13. Add/remove an Ed25519 SSH key on a test person and service account; compare the fingerprint with `ssh-keygen -lf`.
+14. Extend temporary person, group, and service-account entries with Unix attributes and confirm returned values.
+15. Use two browser profiles and confirm recent authentication and secret responses never cross sessions.
 
-See [architecture](docs/architecture.md) and [security](docs/security.md) for the request flow, trust boundaries, and limitations. The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.10.3.json`.
+See [architecture](docs/architecture.md), [security](docs/security.md), [OAuth2 administration](docs/oauth2.md), and [service accounts, SSH, and Unix](docs/service-accounts.md). The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.10.3.json`.

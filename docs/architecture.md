@@ -25,7 +25,7 @@ After success, the panel validates the UAT with `/v1/auth/valid`, resolves `/v1/
 ## Boundaries
 
 - `internal/kanidm`: narrow REST client, wire models, response categories
-- `internal/domain`: UI-friendly people, group, and identity models plus explicit conversions
+- `internal/domain`: typed people, group, OAuth2, service-account, API-token, SSH-key, Unix, and identity models plus validation/conversion
 - `internal/auth`: stepped authentication and admission checks
 - `internal/session`: concurrent in-memory authenticated and pre-auth stores
 - `internal/audit`: append-only JSON Lines mutation audit
@@ -33,11 +33,17 @@ After success, the panel validates the UAT with `/v1/auth/valid`, resolves `/v1/
 - `web/templates`: templ components and generated Go
 - `web/static`: pinned embedded Tabler, HTMX, and minimal application CSS
 
-No generic proxy exists. Every operation maps to a named client method. The Phase 1 client contains no raw, schema, system, domain, SCIM, sync-account, credential-management, OAuth administration, or service-account-management routes.
+No generic proxy exists. Every operation maps to a named client method. The client contains no raw, schema, system, domain, SCIM, sync-account, generated-password, or Unix-password routes.
 
 ## Domain conversion
 
-Kanidm `Entry.attrs` maps remain inside the client/domain boundary. Conversion functions produce `domain.Person`, `domain.Group`, and `domain.Identity`. A read-only raw attribute view exists only on person detail for troubleshooting; generic attribute writes are not exposed.
+Kanidm `Entry.attrs` maps remain inside the client/domain boundary. Phase 2 scalar conversions reject unexpected multiple values. Read-only raw views are available for troubleshooting; generic attribute writes are not exposed.
+
+## Sensitive actions
+
+`POST /v1/reauth` begins Kanidm's password or password-plus-TOTP sequence. The panel stores only a successful timestamp on the calling session. A five-minute guard covers secret reveal, token generation/revocation, and OAuth2/service-account deletion.
+
+Secret actions are authenticated POST responses with CSRF and Origin validation, `Cache-Control: no-store`, and `Pragma: no-cache`. OAuth2 secrets and newly generated API tokens pass directly from Kanidm to one escaped response and never enter redirects, sessions, logs, or audit metadata.
 
 ## Local and hosted modes
 

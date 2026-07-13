@@ -2,13 +2,15 @@
 
 ## Threat model
 
-The panel protects administrative operations from unauthenticated clients, ordinary authenticated Kanidm accounts not admitted to the panel, cross-site form submission, browser-session crossover, token disclosure, untrusted proxy headers, and accidental mutation without an audit sink. It assumes the host, process memory, reverse proxy, configured CA material, and Kanidm server are trusted. A stolen panel session cookie remains a bearer credential until expiry or logout; TLS and host security are therefore mandatory for hosted use.
+The panel protects administrative operations from unauthenticated clients, non-admitted accounts, cross-site submission, browser-session crossover, secret/token disclosure, malicious SSH-key input, privilege misuse, untrusted proxy headers, reverse-proxy caching of secrets, and mutation without an audit sink. It assumes the host, process memory, reverse proxy, CA material, and Kanidm server are trusted. A stolen panel cookie remains a bearer credential until expiry or logout; TLS and host security are mandatory for hosted use.
 
 ## Secret handling and sessions
 
 Kanidm passwords and TOTP values are never retained. UATs, panel session IDs, pre-auth flow tokens, CSRF tokens, cookies, and Authorization headers are excluded from structured logs by design and by reusable redaction helpers. Browser cookies contain only a cryptographically random 256-bit opaque identifier and use `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when the external URL is HTTPS.
 
 Authenticated sessions are held in a mutex-protected in-memory map. They include the operator identity, individual UAT, creation/last-activity/absolute-expiry times, and an independent CSRF token. Defaults are a 30-minute idle timeout, 8-hour absolute timeout, and 5-minute pre-auth timeout. Cleanup is periodic and logout deletes only the calling browser's session.
+
+Sensitive Phase 2 actions require Kanidm reauthentication during the previous five minutes. The timestamp is per session, so one browser cannot elevate another. Password/TOTP inputs and flow tokens are discarded. OAuth2 secrets and generated API tokens are non-cacheable response-only values: never fetched on list/detail pages, persisted, placed in URLs, logged, or audited.
 
 The panel deliberately does not use a shared service-account token: doing so would collapse operator identity, make browser isolation impossible, and cause every mutation to run with the same privilege. Kanidm's own ACL evaluation remains authoritative for every request.
 
@@ -32,8 +34,12 @@ Mutations are checked against an appendable audit file before reaching Kanidm, t
 
 ## Known boundaries
 
-Passkeys, WebAuthn/security keys, backup codes, credential changes, password setting, and service-account administration are unsupported in Phase 1. Operators whose accounts offer only unsupported login methods cannot sign in through this panel.
+Passkeys, WebAuthn/security keys, backup codes, credential changes, password setting, service-account generated passwords, Unix passwords, and OAuth2 compatibility downgrades are unsupported. Operators whose accounts offer only unsupported login methods cannot sign in.
 
 Delete-person behavior was validated against Kanidm 1.10.3's client and recycle lifecycle test: the REST delete moves the entry to Kanidm's recycle bin. The panel does not expose recycle-bin recovery. Email changes, generic attributes, group policy objects, disable operations, and credential workflows are omitted because Phase 1 does not need them or their safe semantics were not part of the narrow validated surface.
 
 IAM tools assembled without careful schema and security-boundary review can silently grant broad privilege, leak bearer tokens, or invent destructive semantics. This project reduces that risk with a pinned schema, explicit client methods, domain conversion, fail-closed admission/audit behavior, and regression tests. It cannot replace Kanidm's authentication correctness, ACLs, server audit, data integrity, TLS configuration, backup strategy, or operational hardening.
+
+SSH input is limited to supported one-line OpenSSH public keys. Private-key headers, bad base64, algorithm/blob mismatches, control characters, and invalid tags are rejected; fingerprints are calculated locally and only tags/fingerprints are audited.
+
+Kanidm 1.10.3 exposes no dedicated Unix-extension removal operation, so removal is absent. Device-flow mutation remains behind Kanidm's `dev-oauth2-device-flow` feature; returned state is displayed but no toggle is offered. Compact API tokens, PKCE disabling, and legacy JWT crypto are intentionally unavailable.
