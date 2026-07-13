@@ -2,13 +2,13 @@ package templates
 
 import (
 	"fmt"
-	"strings"
 	"github.com/Lochnair/kanidm-admin/v2/internal/auth"
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+	"strings"
 )
 
 templ Layout(data LayoutData) {
-	<!doctype html>
+	<!DOCTYPE html>
 	<html lang="en">
 		<head>
 			<meta charset="utf-8"/>
@@ -19,6 +19,7 @@ templ Layout(data LayoutData) {
 			<script src="/static/vendor/htmx/htmx.min.js" defer></script>
 			<script src="/static/vendor/tabler/tabler.min.js" defer></script>
 			<script src="/static/app/app.js" defer></script>
+			<script src="/static/app/webauthn.js" defer></script>
 		</head>
 		<body>
 			<a class="skip-link btn btn-primary" href="#main">Skip to content</a>
@@ -33,6 +34,7 @@ templ Layout(data LayoutData) {
 								<a class={ "nav-link", templ.KV("active", data.Active == "groups") } href="/groups">Groups</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "oauth2") } href="/oauth2">OAuth2 Clients</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "service_accounts") } href="/service-accounts">Service Accounts</a>
+								<a class={ "nav-link", templ.KV("active", data.Active == "recycle_bin") } href="/recycle-bin">Recycle Bin</a>
 							</nav>
 							<div class="navbar-nav operator-nav flex-row align-items-center gap-2 ms-auto">
 								<span class="text-secondary d-none d-md-inline">{ display(data.Session.DisplayName, data.Session.Principal) }</span>
@@ -45,15 +47,17 @@ templ Layout(data LayoutData) {
 					</header>
 				}
 				<main id="main" class="page-wrapper">
-					<div class="page-body"><div class="container-xl">
-						if data.Error != "" {
-							<div id="alerts" class="alert alert-danger" role="alert">{ data.Error }</div>
-						}
-						if data.Flash != "" {
-							<div id="alerts" class="alert alert-success" role="status">{ data.Flash }</div>
-						}
-						{ children... }
-					</div></div>
+					<div class="page-body">
+						<div class="container-xl">
+							if data.Error != "" {
+								<div id="alerts" class="alert alert-danger" role="alert">{ data.Error }</div>
+							}
+							if data.Flash != "" {
+								<div id="alerts" class="alert alert-success" role="status">{ data.Flash }</div>
+							}
+							{ children... }
+						</div>
+					</div>
 				</main>
 			</div>
 		</body>
@@ -64,39 +68,41 @@ templ Login(data LoginData) {
 	@Layout(data.LayoutData) {
 		<div class="container-tight py-5">
 			<div class="text-center mb-4"><h1>kanidm-admin</h1><p class="text-secondary">Sign in with your Kanidm administrator account.</p></div>
-			<div class="card card-md"><div class="card-body">
-				if data.Step == "username" {
-					<h2 class="h2 text-center mb-4">Sign in</h2>
-					<form method="post" action="/login/start" autocomplete="on">
-						<input type="hidden" name="csrf" value={ data.CSRF }/>
-						<div class="mb-3"><label class="form-label required" for="username">Username or SPN</label><input class="form-control" id="username" name="username" required autofocus autocomplete="username"/></div>
-						<button class="btn btn-primary w-100">Continue</button>
-					</form>
-				} else if data.Step == "mechanism" {
-					<h2 class="h2 mb-3">Choose authentication method</h2>
-					<form method="post" action="/login/mechanism">
-						<input type="hidden" name="csrf" value={ data.CSRF }/>
-						<div class="form-selectgroup form-selectgroup-boxes d-flex flex-column mb-3">
-							for i, mechanism := range data.Mechanisms {
-								<label class="form-selectgroup-item flex-fill"><input class="form-selectgroup-input" type="radio" name="mechanism" value={ mechanism } checked?={ i == 0 }/><span class="form-selectgroup-label">{ auth.FriendlyMechanism(mechanism) }</span></label>
+			<div class="card card-md">
+				<div class="card-body">
+					if data.Step == "username" {
+						<h2 class="h2 text-center mb-4">Sign in</h2>
+						<form method="post" action="/login/start" autocomplete="on">
+							<input type="hidden" name="csrf" value={ data.CSRF }/>
+							<div class="mb-3"><label class="form-label required" for="username">Username or SPN</label><input class="form-control" id="username" name="username" required autofocus autocomplete="username"/></div>
+							<button class="btn btn-primary w-100">Continue</button>
+						</form>
+					} else if data.Step == "mechanism" {
+						<h2 class="h2 mb-3">Choose authentication method</h2>
+						<form method="post" action="/login/mechanism">
+							<input type="hidden" name="csrf" value={ data.CSRF }/>
+							<div class="form-selectgroup form-selectgroup-boxes d-flex flex-column mb-3">
+								for i, mechanism := range data.Mechanisms {
+									<label class="form-selectgroup-item flex-fill"><input class="form-selectgroup-input" type="radio" name="mechanism" value={ mechanism } checked?={ i == 0 }/><span class="form-selectgroup-label">{ auth.FriendlyMechanism(mechanism) }</span></label>
+								}
+							</div>
+							<button class="btn btn-primary w-100">Continue</button>
+						</form>
+					} else {
+						<h2 class="h2 mb-2">{ strings.ToUpper(data.Challenge[:1]) + data.Challenge[1:] }</h2>
+						<p class="text-secondary">Continue signing in as { data.Username }.</p>
+						<form method="post" action="/login/credential">
+							<input type="hidden" name="csrf" value={ data.CSRF }/>
+							if data.Challenge == "password" {
+								<div class="mb-3"><label class="form-label required" for="credential">Password</label><input class="form-control" type="password" id="credential" name="credential" required autofocus autocomplete="current-password"/></div>
+							} else {
+								<div class="mb-3"><label class="form-label required" for="credential">TOTP code</label><input class="form-control" inputmode="numeric" pattern="[0-9]+" id="credential" name="credential" required autofocus autocomplete="one-time-code"/></div>
 							}
-						</div>
-						<button class="btn btn-primary w-100">Continue</button>
-					</form>
-				} else {
-					<h2 class="h2 mb-2">{ strings.ToUpper(data.Challenge[:1]) + data.Challenge[1:] }</h2>
-					<p class="text-secondary">Continue signing in as { data.Username }.</p>
-					<form method="post" action="/login/credential">
-						<input type="hidden" name="csrf" value={ data.CSRF }/>
-						if data.Challenge == "password" {
-							<div class="mb-3"><label class="form-label required" for="credential">Password</label><input class="form-control" type="password" id="credential" name="credential" required autofocus autocomplete="current-password"/></div>
-						} else {
-							<div class="mb-3"><label class="form-label required" for="credential">TOTP code</label><input class="form-control" inputmode="numeric" pattern="[0-9]+" id="credential" name="credential" required autofocus autocomplete="one-time-code"/></div>
-						}
-						<button class="btn btn-primary w-100">Continue</button>
-					</form>
-				}
-			</div></div>
+							<button class="btn btn-primary w-100">Continue</button>
+						</form>
+					}
+				</div>
+			</div>
 		</div>
 	}
 }
@@ -105,13 +111,20 @@ templ Dashboard(data DashboardData) {
 	@Layout(data.LayoutData) {
 		<div class="page-header"><h1 class="page-title">Dashboard</h1></div>
 		<div class="row row-cards mt-1">
-			<div class="col-sm-12 col-lg-6"><div class="card"><div class="card-body"><div class="subheader">Kanidm server</div><div class="h1 mt-2">
-				if data.Healthy {
-					<span class="badge bg-green-lt">Healthy</span>
-				} else {
-					<span class="badge bg-red-lt">Unavailable</span>
-				}
-			</div></div></div></div>
+			<div class="col-sm-12 col-lg-6">
+				<div class="card">
+					<div class="card-body">
+						<div class="subheader">Kanidm server</div>
+						<div class="h1 mt-2">
+							if data.Healthy {
+								<span class="badge bg-green-lt">Healthy</span>
+							} else {
+								<span class="badge bg-red-lt">Unavailable</span>
+							}
+						</div>
+					</div>
+				</div>
+			</div>
 			<div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Visible people</div><div class="h1 mt-2">{ fmt.Sprintf("%d", data.PeopleCount) }</div></div></div></div>
 			<div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Visible groups</div><div class="h1 mt-2">{ fmt.Sprintf("%d", data.GroupCount) }</div></div></div></div>
 			<div class="col-12"><div class="card"><div class="card-header"><h2 class="card-title">Operator context</h2></div><div class="card-body"><dl class="row mb-0"><dt class="col-sm-3">Kanidm server</dt><dd class="col-sm-9">{ data.KanidmURL }</dd><dt class="col-sm-3">Operator</dt><dd class="col-sm-9">{ data.Session.Principal }</dd><dt class="col-sm-3">Absolute session expiry</dt><dd class="col-sm-9">{ data.SessionExpiry.Format("2006-01-02 15:04:05 MST") }</dd><dt class="col-sm-3">Panel version</dt><dd class="col-sm-9">{ data.Version }</dd></dl></div></div></div>
@@ -134,55 +147,90 @@ templ PeopleTable(people []domain.Person) {
 		if len(people) == 0 {
 			<div class="empty py-5"><p class="empty-title">No people found</p><p class="empty-subtitle text-secondary">Try a different filter or create a person.</p></div>
 		} else {
-			<table class="table table-vcenter card-table"><thead><tr><th>Name</th><th>Display name</th><th>Email</th><th>UUID</th></tr></thead><tbody>
-				for _, person := range people {
-					<tr><td><a href={ templ.SafeURL("/people/" + person.Name) }>{ person.Name }</a></td><td>{ person.DisplayName }</td><td>{ person.PrimaryEmail }</td><td><code>{ person.ID }</code></td></tr>
-				}
-			</tbody></table>
+			<table class="table table-vcenter card-table">
+				<thead><tr><th>Name</th><th>Display name</th><th>Email</th><th>UUID</th></tr></thead>
+				<tbody>
+					for _, person := range people {
+						<tr><td><a href={ templ.SafeURL("/people/" + person.Name) }>{ person.Name }</a></td><td>{ person.DisplayName }</td><td>{ person.PrimaryEmail }</td><td><code>{ person.ID }</code></td></tr>
+					}
+				</tbody>
+			</table>
 		}
 	</div>
 }
 
 templ PersonForm(data LayoutData, person *domain.Person) {
 	@Layout(data) {
-		<div class="content-narrow"><div class="page-header"><h1 class="page-title">{ personFormTitle(person) }</h1></div><div class="card mt-3"><div class="card-body">
-			<form method="post" action={ templ.SafeURL(personFormAction(person)) }><input type="hidden" name="csrf" value={ data.Session.CSRF }/>
-				if person == nil {
-					<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+"/></div>
-				}
-				<div class="mb-3"><label class="form-label required" for="displayname">Display name</label><input class="form-control" id="displayname" name="displayname" required value={ personDisplay(person) }/></div>
-				<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL(personCancel(person)) }>Cancel</a>
-			</form>
-		</div></div></div>
+		<div class="content-narrow">
+			<div class="page-header"><h1 class="page-title">{ personFormTitle(person) }</h1></div>
+			<div class="card mt-3">
+				<div class="card-body">
+					<form method="post" action={ templ.SafeURL(personFormAction(person)) }>
+						<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
+						if person == nil {
+							<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+"/></div>
+						}
+						<div class="mb-3"><label class="form-label required" for="displayname">Display name</label><input class="form-control" id="displayname" name="displayname" required value={ personDisplay(person) }/></div>
+						<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL(personCancel(person)) }>Cancel</a>
+					</form>
+				</div>
+			</div>
+		</div>
 	}
 }
 
 templ PersonDetail(data PersonData) {
 	@Layout(data.LayoutData) {
-		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Person.DisplayName }</h1><div class="text-secondary">{ data.Person.Name }</div></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }>Delete</a></div></div></div>
-		<div class="row row-cards mt-1"><div class="col-lg-7"><div class="card"><div class="card-header"><h2 class="card-title">Summary</h2></div><div class="card-body"><dl class="row"><dt class="col-sm-4">Name</dt><dd class="col-sm-8">{ data.Person.Name }</dd><dt class="col-sm-4">Display name</dt><dd class="col-sm-8">{ data.Person.DisplayName }</dd><dt class="col-sm-4">UUID</dt><dd class="col-sm-8"><code>{ data.Person.ID }</code></dd><dt class="col-sm-4">SPN</dt><dd class="col-sm-8">{ display(data.Person.SPN, "—") }</dd><dt class="col-sm-4">Email</dt><dd class="col-sm-8">{ display(data.Person.PrimaryEmail, "—") }</dd><dt class="col-sm-4">Groups</dt><dd class="col-sm-8">
-			if len(data.Person.Groups) == 0 {
-				<span>—</span>
-			} else {
-				for _, group := range data.Person.Groups {
-					<span class="badge bg-blue-lt me-1">{ group }</span>
-				}
-			}
-		</dd></dl></div></div></div><div class="col-lg-5"><div class="card"><div class="card-header"><h2 class="card-title">Raw attributes</h2></div><div class="card-body"><details><summary>Show read-only attributes</summary><pre class="raw-attrs mt-3"><code>{ rawAttrs(data.Person.Attrs) }</code></pre></details></div></div></div></div>
-		<div class="row row-cards mt-1">@SSHKeysCard("person", data.Person.Name, data.SSHKeys, data.Session.CSRF)<div class="col-lg-6">@UnixAccountCard("person", data.Person.Name, data.Unix, data.Session.CSRF)</div></div>
+		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Person.DisplayName }</h1><div class="text-secondary">{ data.Person.Name }</div></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/credentials") }>Credentials</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/sessions") }>Sessions</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }>Delete</a></div></div></div>
+		<div class="row row-cards mt-1">
+			<div class="col-lg-7">
+				<div class="card">
+					<div class="card-header"><h2 class="card-title">Summary</h2></div>
+					<div class="card-body">
+						<dl class="row">
+							<dt class="col-sm-4">Name</dt>
+							<dd class="col-sm-8">{ data.Person.Name }</dd>
+							<dt class="col-sm-4">Display name</dt>
+							<dd class="col-sm-8">{ data.Person.DisplayName }</dd>
+							<dt class="col-sm-4">UUID</dt>
+							<dd class="col-sm-8"><code>{ data.Person.ID }</code></dd>
+							<dt class="col-sm-4">SPN</dt>
+							<dd class="col-sm-8">{ display(data.Person.SPN, "—") }</dd>
+							<dt class="col-sm-4">Email</dt>
+							<dd class="col-sm-8">{ display(data.Person.PrimaryEmail, "—") }</dd>
+							<dt class="col-sm-4">Groups</dt>
+							<dd class="col-sm-8">
+								if len(data.Person.Groups) == 0 {
+									<span>—</span>
+								} else {
+									for _, group := range data.Person.Groups {
+										<span class="badge bg-blue-lt me-1">{ group }</span>
+									}
+								}
+							</dd>
+						</dl>
+					</div>
+				</div>
+			</div>
+			<div class="col-lg-5"><div class="card"><div class="card-header"><h2 class="card-title">Raw attributes</h2></div><div class="card-body"><details><summary>Show read-only attributes</summary><pre class="raw-attrs mt-3"><code>{ rawAttrs(data.Person.Attrs) }</code></pre></details></div></div></div>
+		</div>
+		<div class="row row-cards mt-1">@SSHKeysCard("person", data.Person.Name, data.SSHKeys, data.Session.CSRF)
+<div class="col-lg-6">@UnixAccountCard("person", data.Person.Name, data.Unix, data.Session.CSRF)
+</div></div>
 	}
 }
 
 templ DeletePerson(data PersonData) {
 	@Layout(data.LayoutData) {
-		<div class="content-narrow"><div class="card border-danger"><div class="card-header"><h1 class="card-title text-danger">Delete { data.Person.Name }</h1></div><div class="card-body"><div class="alert alert-warning">Deletion moves this entry to Kanidm's recycle bin. Recovery is not provided by this panel.</div><p>Type <strong>{ data.Person.Name }</strong> to confirm.</p><form method="post" action={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><div class="mb-3"><input class="form-control" name="confirmation" required autocomplete="off"/></div><button class="btn btn-danger">Delete person</button> <a class="btn btn-link" href={ templ.SafeURL("/people/" + data.Person.Name) }>Cancel</a></form></div></div></div>
+		<div class="content-narrow"><div class="card border-danger"><div class="card-header"><h1 class="card-title text-danger">Delete { data.Person.Name }</h1></div><div class="card-body"><div class="alert alert-warning">Deletion moves this entry to Kanidm's recycle bin, where an authorized operator may restore it.</div><p>Type <strong>{ data.Person.Name }</strong> to confirm.</p><form method="post" action={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><div class="mb-3"><input class="form-control" name="confirmation" required autocomplete="off"/></div><button class="btn btn-danger">Delete person</button> <a class="btn btn-link" href={ templ.SafeURL("/people/" + data.Person.Name) }>Cancel</a></form></div></div></div>
 	}
 }
 
 templ Groups(data GroupsData) {
 	@Layout(data.LayoutData) {
 		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">Groups</h1></div><div class="col-auto"><a class="btn btn-primary" href="/groups/new">Create group</a></div></div></div>
-		<div class="card mt-3"><div class="card-body border-bottom"><form method="get" class="row g-2" hx-get="/groups" hx-target="#groups-table" hx-push-url="true" hx-trigger="input changed delay:300ms from:#q, change from:#sort"><div class="col-md"><input class="form-control" id="q" name="q" value={ data.Query } placeholder="Filter groups"/></div><div class="col-md-auto"><select class="form-select" id="sort" name="sort"><option value="name" selected?={ data.Sort != "displayname" }>Name</option><option value="displayname" selected?={ data.Sort == "displayname" }>Display name</option></select></div></form></div>@GroupsTable(data.Groups)</div>
+		<div class="card mt-3"><div class="card-body border-bottom"><form method="get" class="row g-2" hx-get="/groups" hx-target="#groups-table" hx-push-url="true" hx-trigger="input changed delay:300ms from:#q, change from:#sort"><div class="col-md"><input class="form-control" id="q" name="q" value={ data.Query } placeholder="Filter groups"/></div><div class="col-md-auto"><select class="form-select" id="sort" name="sort"><option value="name" selected?={ data.Sort != "displayname" }>Name</option><option value="displayname" selected?={ data.Sort == "displayname" }>Display name</option></select></div></form></div>@GroupsTable(data.Groups)
+</div>
 	}
 }
 
@@ -191,11 +239,14 @@ templ GroupsTable(groups []domain.Group) {
 		if len(groups) == 0 {
 			<div class="empty py-5"><p class="empty-title">No groups found</p></div>
 		} else {
-			<table class="table table-vcenter card-table"><thead><tr><th>Name</th><th>Display name</th><th>Description</th><th>Members</th></tr></thead><tbody>
-				for _, group := range groups {
-					<tr><td><a href={ templ.SafeURL("/groups/" + group.Name) }>{ group.Name }</a></td><td>{ group.DisplayName }</td><td>{ group.Description }</td><td>{ memberCount(group.Members) }</td></tr>
-				}
-			</tbody></table>
+			<table class="table table-vcenter card-table">
+				<thead><tr><th>Name</th><th>Display name</th><th>Description</th><th>Members</th></tr></thead>
+				<tbody>
+					for _, group := range groups {
+						<tr><td><a href={ templ.SafeURL("/groups/" + group.Name) }>{ group.Name }</a></td><td>{ group.DisplayName }</td><td>{ group.Description }</td><td>{ memberCount(group.Members) }</td></tr>
+					}
+				</tbody>
+			</table>
 		}
 	</div>
 }
@@ -209,26 +260,64 @@ templ GroupForm(data LayoutData) {
 templ GroupDetail(data GroupData) {
 	@Layout(data.LayoutData) {
 		<div class="page-header"><h1 class="page-title">{ data.Group.Name }</h1></div>
-		<div class="row row-cards mt-1"><div class="col-lg-7"><div class="card"><div class="card-header"><h2 class="card-title">Members</h2></div>
-			if len(data.Group.Members) == 0 {
-				<div class="empty py-4"><p class="empty-title">No members</p></div>
-			} else {
-				<div class="list-group list-group-flush">
-					for _, member := range data.Group.Members {
-						<div class="list-group-item d-flex align-items-center"><span>{ member }</span><form class="ms-auto" method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/remove") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><input type="hidden" name="member" value={ member }/><button class="btn btn-sm btn-outline-danger">Remove</button></form></div>
+		<div class="row row-cards mt-1">
+			<div class="col-lg-7">
+				<div class="card">
+					<div class="card-header"><h2 class="card-title">Members</h2></div>
+					if len(data.Group.Members) == 0 {
+						<div class="empty py-4"><p class="empty-title">No members</p></div>
+					} else {
+						<div class="list-group list-group-flush">
+							for _, member := range data.Group.Members {
+								<div class="list-group-item d-flex align-items-center"><span>{ member }</span><form class="ms-auto" method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/remove") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><input type="hidden" name="member" value={ member }/><button class="btn btn-sm btn-outline-danger">Remove</button></form></div>
+							}
+						</div>
 					}
 				</div>
-			}
-		</div></div><div class="col-lg-5"><div class="card"><div class="card-header"><h2 class="card-title">Add member</h2></div><div class="card-body"><form method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/add") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><label class="form-label required" for="member">Existing person or service account identifier</label><input class="form-control mb-3" list="member-candidates" id="member" name="member" required/><datalist id="member-candidates">
-			for _, candidate := range data.Candidates {
-				<option value={ candidate.Name }>{ candidate.DisplayName }</option>
-			}
-		</datalist><button class="btn btn-primary">Add member</button></form></div></div><div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd></dl></div></div></div></div>
-		<div class="row mt-3"><div class="col-lg-6">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)</div></div>
+			</div>
+			<div class="col-lg-5">
+				<div class="card">
+					<div class="card-header"><h2 class="card-title">Add member</h2></div>
+					<div class="card-body">
+						<form method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/add") }>
+							<input type="hidden" name="csrf" value={ data.Session.CSRF }/><label class="form-label required" for="member">Existing person or service account identifier</label><input class="form-control mb-3" list="member-candidates" id="member" name="member" required/>
+							<datalist id="member-candidates">
+								for _, candidate := range data.Candidates {
+									<option value={ candidate.Name }>{ candidate.DisplayName }</option>
+								}
+							</datalist><button class="btn btn-primary">Add member</button>
+						</form>
+					</div>
+				</div>
+				<div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd></dl></div></div>
+			</div>
+		</div>
+		<div class="row mt-3"><div class="col-lg-6">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)
+</div></div>
 	}
 }
 
-func personDisplay(person *domain.Person) string { if person == nil { return "" }; return person.DisplayName }
-func personFormTitle(person *domain.Person) string { if person == nil { return "Create person" }; return "Edit person" }
-func personFormAction(person *domain.Person) string { if person == nil { return "/people" }; return "/people/" + person.Name + "/edit" }
-func personCancel(person *domain.Person) string { if person == nil { return "/people" }; return "/people/" + person.Name }
+func personDisplay(person *domain.Person) string {
+	if person == nil {
+		return ""
+	}
+	return person.DisplayName
+}
+func personFormTitle(person *domain.Person) string {
+	if person == nil {
+		return "Create person"
+	}
+	return "Edit person"
+}
+func personFormAction(person *domain.Person) string {
+	if person == nil {
+		return "/people"
+	}
+	return "/people/" + person.Name + "/edit"
+}
+func personCancel(person *domain.Person) string {
+	if person == nil {
+		return "/people"
+	}
+	return "/people/" + person.Name
+}

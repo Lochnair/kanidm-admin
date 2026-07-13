@@ -124,11 +124,18 @@ type testPanel struct {
 	store  *session.Store
 	cfg    config.Config
 	logs   *bytes.Buffer
+	app    *App
 }
 
 func newPanel(t *testing.T, kanidmURL string, recorder *audit.Recorder) testPanel {
+	return newPanelConfig(t, kanidmURL, recorder, nil)
+}
+func newPanelConfig(t *testing.T, kanidmURL string, recorder *audit.Recorder, configure func(*config.Config)) testPanel {
 	t.Helper()
 	cfg := config.Config{Listen: "127.0.0.1:8080", KanidmURL: kanidmURL, AllowedPrincipals: []string{"alice@example.test", "bob@example.test"}, SessionIdleTimeout: 30 * time.Minute, SessionAbsoluteTimeout: 8 * time.Hour, PreAuthTimeout: 5 * time.Minute, AuditDisabled: true}
+	if configure != nil {
+		configure(&cfg)
+	}
 	client, err := kanidm.New(kanidmURL, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +147,7 @@ func newPanel(t *testing.T, kanidmURL string, recorder *audit.Recorder) testPane
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testPanel{server: httptest.NewServer(app.Handler()), store: store, cfg: cfg, logs: &logs}
+	return testPanel{server: httptest.NewServer(app.Handler()), store: store, cfg: cfg, logs: &logs, app: app}
 }
 
 func browser(t *testing.T) *http.Client {

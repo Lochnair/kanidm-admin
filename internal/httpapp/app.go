@@ -19,6 +19,7 @@ import (
 	"github.com/Lochnair/kanidm-admin/v2/internal/audit"
 	"github.com/Lochnair/kanidm-admin/v2/internal/auth"
 	"github.com/Lochnair/kanidm-admin/v2/internal/config"
+	"github.com/Lochnair/kanidm-admin/v2/internal/credentialupdate"
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
 	"github.com/Lochnair/kanidm-admin/v2/internal/kanidm"
 	"github.com/Lochnair/kanidm-admin/v2/internal/session"
@@ -42,11 +43,13 @@ type App struct {
 	version  string
 	limiter  *loginLimiter
 	trusted  []*net.IPNet
+	flows    *credentialupdate.Store
 	handler  http.Handler
 }
 
 func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, recorder *audit.Recorder, logger *slog.Logger, version string) (*App, error) {
-	a := &App{cfg: cfg, client: client, auth: auth.New(client), sessions: sessions, audit: recorder, logger: logger, version: version, limiter: newLoginLimiter()}
+	a := &App{cfg: cfg, client: client, auth: auth.New(client), sessions: sessions, audit: recorder, logger: logger, version: version, limiter: newLoginLimiter(), flows: credentialupdate.NewStore(10*time.Minute, 30*time.Minute)}
+	sessions.SetDeleteHook(func(item session.Session) { go a.cancelFlowsForSession(item.ID) })
 	for _, raw := range cfg.TrustedProxyCIDRs {
 		_, network, _ := net.ParseCIDR(raw)
 		a.trusted = append(a.trusted, network)
@@ -78,6 +81,28 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /people/{id}/ssh-keys", a.personSSHKeyAdd)
 	protected.HandleFunc("POST /people/{id}/ssh-keys/{tag}/delete", a.personSSHKeyDelete)
 	protected.HandleFunc("POST /people/{id}/unix", a.personUnixExtend)
+	protected.HandleFunc("GET /people/{id}/credentials", a.personCredentials)
+	protected.HandleFunc("POST /people/{id}/credentials/recovery-link", a.credentialRecoveryLink)
+	protected.HandleFunc("POST /people/{id}/credentials/recovery-email", a.credentialRecoveryEmail)
+	protected.HandleFunc("POST /people/{id}/credentials/update/start", a.credentialUpdateStart)
+	protected.HandleFunc("GET /credential-updates/{flow}", a.credentialUpdatePage)
+	protected.HandleFunc("POST /credential-updates/{flow}/password/check", a.credentialPasswordCheck)
+	protected.HandleFunc("POST /credential-updates/{flow}/password", a.credentialPasswordSet)
+	protected.HandleFunc("POST /credential-updates/{flow}/password/remove", a.credentialPrimaryRemove)
+	protected.HandleFunc("POST /credential-updates/{flow}/totp/start", a.credentialTOTPStart)
+	protected.HandleFunc("POST /credential-updates/{flow}/totp/verify", a.credentialTOTPVerify)
+	protected.HandleFunc("POST /credential-updates/{flow}/totp/sha1", a.credentialTOTPSHA1)
+	protected.HandleFunc("POST /credential-updates/{flow}/totp/cancel", a.credentialTOTPCancel)
+	protected.HandleFunc("POST /credential-updates/{flow}/totp/remove", a.credentialTOTPRemove)
+	protected.HandleFunc("POST /credential-updates/{flow}/backup-codes/generate", a.credentialBackupCodesGenerate)
+	protected.HandleFunc("POST /credential-updates/{flow}/backup-codes/remove", a.credentialBackupCodesRemove)
+	protected.HandleFunc("POST /credential-updates/{flow}/passkeys/start", a.credentialPasskeyStart)
+	protected.HandleFunc("POST /credential-updates/{flow}/passkeys/finish", a.credentialPasskeyFinish)
+	protected.HandleFunc("POST /credential-updates/{flow}/passkeys/remove", a.credentialPasskeyRemove)
+	protected.HandleFunc("POST /credential-updates/{flow}/commit", a.credentialUpdateCommit)
+	protected.HandleFunc("POST /credential-updates/{flow}/cancel", a.credentialUpdateCancel)
+	protected.HandleFunc("GET /people/{id}/sessions", a.personSessions)
+	protected.HandleFunc("POST /people/{id}/sessions/{token}/revoke", a.personSessionRevoke)
 	protected.HandleFunc("GET /groups", a.groupsList)
 	protected.HandleFunc("GET /groups/new", a.groupNew)
 	protected.HandleFunc("POST /groups", a.groupCreate)
@@ -113,6 +138,9 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /service-accounts/{id}/ssh-keys", a.serviceAccountSSHKeyAdd)
 	protected.HandleFunc("POST /service-accounts/{id}/ssh-keys/{tag}/delete", a.serviceAccountSSHKeyDelete)
 	protected.HandleFunc("POST /service-accounts/{id}/unix", a.serviceAccountUnixExtend)
+	protected.HandleFunc("GET /recycle-bin", a.recycleBinList)
+	protected.HandleFunc("GET /recycle-bin/{id}", a.recycleBinDetail)
+	protected.HandleFunc("POST /recycle-bin/{id}/revive", a.recycleBinRevive)
 	mux.Handle("/", a.requireSession(protected))
 	a.handler = a.securityHeaders(a.requestIDs(a.originGuard(a.bodyLimit(mux))))
 	return a, nil
@@ -144,7 +172,7 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), publickey-credentials-create=(self)")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -412,6 +440,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	item := current(r)
+	a.cancelFlowsForSession(item.ID)
 	remoteErr := a.client.Logout(r.Context(), item.Token)
 	a.sessions.Delete(item.ID)
 	a.clearCookie(w, session.CookieName)
