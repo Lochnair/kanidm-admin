@@ -18,6 +18,7 @@ templ Layout(data LayoutData) {
 			<link href="/static/app/app.css" rel="stylesheet"/>
 			<script src="/static/vendor/htmx/htmx.min.js" defer></script>
 			<script src="/static/vendor/tabler/tabler.min.js" defer></script>
+			<script src="/static/app/app.js" defer></script>
 		</head>
 		<body>
 			<a class="skip-link btn btn-primary" href="#main">Skip to content</a>
@@ -30,6 +31,8 @@ templ Layout(data LayoutData) {
 								<a class={ "nav-link", templ.KV("active", data.Active == "dashboard") } href="/">Dashboard</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "people") } href="/people">People</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "groups") } href="/groups">Groups</a>
+								<a class={ "nav-link", templ.KV("active", data.Active == "oauth2") } href="/oauth2">OAuth2 Clients</a>
+								<a class={ "nav-link", templ.KV("active", data.Active == "service_accounts") } href="/service-accounts">Service Accounts</a>
 							</nav>
 							<div class="navbar-nav operator-nav flex-row align-items-center gap-2 ms-auto">
 								<span class="text-secondary d-none d-md-inline">{ display(data.Session.DisplayName, data.Session.Principal) }</span>
@@ -166,6 +169,7 @@ templ PersonDetail(data PersonData) {
 				}
 			}
 		</dd></dl></div></div></div><div class="col-lg-5"><div class="card"><div class="card-header"><h2 class="card-title">Raw attributes</h2></div><div class="card-body"><details><summary>Show read-only attributes</summary><pre class="raw-attrs mt-3"><code>{ rawAttrs(data.Person.Attrs) }</code></pre></details></div></div></div></div>
+		<div class="row row-cards mt-1">@SSHKeysCard("person", data.Person.Name, data.SSHKeys, data.Session.CSRF)<div class="col-lg-6">@UnixAccountCard("person", data.Person.Name, data.Unix, data.Session.CSRF)</div></div>
 	}
 }
 
@@ -220,6 +224,7 @@ templ GroupDetail(data GroupData) {
 				<option value={ candidate.Name }>{ candidate.DisplayName }</option>
 			}
 		</datalist><button class="btn btn-primary">Add member</button></form></div></div><div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd></dl></div></div></div></div>
+		<div class="row mt-3"><div class="col-lg-6">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)</div></div>
 	}
 }
 

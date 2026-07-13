@@ -65,6 +65,8 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", a.dashboard)
 	protected.HandleFunc("POST /logout", a.logout)
+	protected.HandleFunc("GET /reauth", a.reauthPage)
+	protected.HandleFunc("POST /reauth", a.reauthenticate)
 	protected.HandleFunc("GET /people", a.peopleList)
 	protected.HandleFunc("GET /people/new", a.personNew)
 	protected.HandleFunc("POST /people", a.personCreate)
@@ -73,12 +75,44 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /people/{id}/edit", a.personEdit)
 	protected.HandleFunc("GET /people/{id}/delete", a.personDeletePage)
 	protected.HandleFunc("POST /people/{id}/delete", a.personDelete)
+	protected.HandleFunc("POST /people/{id}/ssh-keys", a.personSSHKeyAdd)
+	protected.HandleFunc("POST /people/{id}/ssh-keys/{tag}/delete", a.personSSHKeyDelete)
+	protected.HandleFunc("POST /people/{id}/unix", a.personUnixExtend)
 	protected.HandleFunc("GET /groups", a.groupsList)
 	protected.HandleFunc("GET /groups/new", a.groupNew)
 	protected.HandleFunc("POST /groups", a.groupCreate)
 	protected.HandleFunc("GET /groups/{id}", a.groupDetail)
 	protected.HandleFunc("POST /groups/{id}/members/add", a.groupMemberAdd)
 	protected.HandleFunc("POST /groups/{id}/members/remove", a.groupMemberRemove)
+	protected.HandleFunc("POST /groups/{id}/unix", a.groupUnixExtend)
+	protected.HandleFunc("GET /oauth2", a.oauth2List)
+	protected.HandleFunc("GET /oauth2/new", a.oauth2New)
+	protected.HandleFunc("POST /oauth2", a.oauth2Create)
+	protected.HandleFunc("GET /oauth2/{id}", a.oauth2Detail)
+	protected.HandleFunc("POST /oauth2/{id}/edit", a.oauth2Edit)
+	protected.HandleFunc("POST /oauth2/{id}/origins/add", a.oauth2OriginAdd)
+	protected.HandleFunc("POST /oauth2/{id}/origins/remove", a.oauth2OriginRemove)
+	protected.HandleFunc("POST /oauth2/{id}/scope-maps/set", a.oauth2ScopeMapSet)
+	protected.HandleFunc("POST /oauth2/{id}/scope-maps/delete", a.oauth2ScopeMapDelete)
+	protected.HandleFunc("POST /oauth2/{id}/supplemental-scope-maps/set", a.oauth2SupplementalScopeMapSet)
+	protected.HandleFunc("POST /oauth2/{id}/supplemental-scope-maps/delete", a.oauth2SupplementalScopeMapDelete)
+	protected.HandleFunc("POST /oauth2/{id}/claim-maps/set", a.oauth2ClaimMapSet)
+	protected.HandleFunc("POST /oauth2/{id}/claim-maps/delete", a.oauth2ClaimMapDelete)
+	protected.HandleFunc("POST /oauth2/{id}/secret", a.oauth2SecretReveal)
+	protected.HandleFunc("GET /oauth2/{id}/delete", a.oauth2DeletePage)
+	protected.HandleFunc("POST /oauth2/{id}/delete", a.oauth2Delete)
+	protected.HandleFunc("GET /service-accounts", a.serviceAccountList)
+	protected.HandleFunc("GET /service-accounts/new", a.serviceAccountNew)
+	protected.HandleFunc("POST /service-accounts", a.serviceAccountCreate)
+	protected.HandleFunc("GET /service-accounts/{id}", a.serviceAccountDetail)
+	protected.HandleFunc("POST /service-accounts/{id}/edit", a.serviceAccountEdit)
+	protected.HandleFunc("GET /service-accounts/{id}/delete", a.serviceAccountDeletePage)
+	protected.HandleFunc("POST /service-accounts/{id}/delete", a.serviceAccountDelete)
+	protected.HandleFunc("POST /service-accounts/{id}/api-tokens", a.serviceAccountTokenCreate)
+	protected.HandleFunc("POST /service-accounts/{id}/api-tokens/{token}/revoke", a.serviceAccountTokenRevoke)
+	protected.HandleFunc("POST /service-accounts/{id}/ssh-keys", a.serviceAccountSSHKeyAdd)
+	protected.HandleFunc("POST /service-accounts/{id}/ssh-keys/{tag}/delete", a.serviceAccountSSHKeyDelete)
+	protected.HandleFunc("POST /service-accounts/{id}/unix", a.serviceAccountUnixExtend)
 	mux.Handle("/", a.requireSession(protected))
 	a.handler = a.securityHeaders(a.requestIDs(a.originGuard(a.bodyLimit(mux))))
 	return a, nil
@@ -435,7 +469,9 @@ func (a *App) personDetail(w http.ResponseWriter, r *http.Request) {
 		a.renderError(w, r, "Person", "people", notFound(err))
 		return
 	}
-	data := templates.PersonData{LayoutData: a.layout(r, person.DisplayName, "people"), Person: *person}
+	keys, _ := a.client.ListPersonSSHKeys(r.Context(), current(r).Token, person.Name)
+	unix, _ := domain.UnixAccountFromAttrs(person.Attrs)
+	data := templates.PersonData{LayoutData: a.layout(r, person.DisplayName, "people"), Person: *person, SSHKeys: keys, Unix: unix}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.PersonDetail(data))
 }
@@ -540,7 +576,8 @@ func (a *App) groupDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	people, _ := a.client.ListPeople(r.Context(), item.Token)
-	data := templates.GroupData{LayoutData: a.layout(r, group.Name, "groups"), Group: *group, Candidates: people}
+	unix, _ := domain.UnixGroupFromAttrs(group.Attrs)
+	data := templates.GroupData{LayoutData: a.layout(r, group.Name, "groups"), Group: *group, Candidates: people, Unix: unix}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.GroupDetail(data))
 }

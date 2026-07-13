@@ -1,0 +1,61 @@
+package httpapp
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Lochnair/kanidm-admin/v2/web/templates"
+)
+
+const recentAuthWindow = 5 * time.Minute
+
+func safeReturn(value string) string {
+	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\r\n") {
+		return "/"
+	}
+	for _, prefix := range []string{"/oauth2", "/service-accounts"} {
+		if value == prefix || strings.HasPrefix(value, prefix+"/") {
+			return value
+		}
+	}
+	return "/"
+}
+
+func (a *App) requireRecent(w http.ResponseWriter, r *http.Request, returnTo string) bool {
+	item := current(r)
+	if a.sessions.IsRecentAuth(item.ID, recentAuthWindow) {
+		return true
+	}
+	http.Redirect(w, r, "/reauth?return="+url.QueryEscape(safeReturn(returnTo)), http.StatusSeeOther)
+	return false
+}
+
+func (a *App) reauthPage(w http.ResponseWriter, r *http.Request) {
+	data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: safeReturn(r.URL.Query().Get("return"))}
+	a.render(w, r, http.StatusOK, templates.Reauth(data))
+}
+
+func (a *App) reauthenticate(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	returnTo := safeReturn(r.FormValue("return"))
+	password, totp := r.FormValue("password"), strings.TrimSpace(r.FormValue("totp"))
+	if password == "" {
+		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
+		data.Error = "Password is required."
+		a.render(w, r, http.StatusBadRequest, templates.Reauth(data))
+		return
+	}
+	if err := a.client.Reauthenticate(r.Context(), item.Token, password, totp); err != nil {
+		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
+		data.Error = safeError(err)
+		a.render(w, r, statusFor(err), templates.Reauth(data))
+		return
+	}
+	if !a.sessions.MarkRecentAuth(item.ID) {
+		a.errorText(w, http.StatusUnauthorized, "Session expired")
+		return
+	}
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+}

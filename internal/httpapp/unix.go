@@ -1,0 +1,79 @@
+package httpapp
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+)
+
+func unixInput(r *http.Request) (domain.AccountUnixExtend, error) {
+	gid, err := domain.ParseGID(strings.TrimSpace(r.FormValue("gidnumber")))
+	if err != nil {
+		return domain.AccountUnixExtend{}, err
+	}
+	shell := strings.TrimSpace(r.FormValue("shell"))
+	if err := domain.ValidateShell(shell); err != nil {
+		return domain.AccountUnixExtend{}, err
+	}
+	var shellPtr *string
+	if shell != "" {
+		shellPtr = &shell
+	}
+	return domain.AccountUnixExtend{GIDNumber: gid, Shell: shellPtr}, nil
+}
+func unixMetadata(gid *uint32, shell *string) map[string]string {
+	m := map[string]string{}
+	if gid != nil {
+		m["gidnumber"] = strconv.FormatUint(uint64(*gid), 10)
+	}
+	if shell != nil {
+		m["shell"] = *shell
+	}
+	return m
+}
+func (a *App) personUnixExtend(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	id := r.PathValue("id")
+	input, err := unixInput(r)
+	if err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "people", validationError(), err.Error())
+		return
+	}
+	if err := a.mutate(r, item, "person.unix.extend", "person", id, unixMetadata(input.GIDNumber, input.Shell), func() error { return a.client.ExtendPersonUnix(r.Context(), item.Token, id, input) }); err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "people", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, "/people/"+url.PathEscape(id)+"?flash=Unix+attributes+enabled", http.StatusSeeOther)
+}
+func (a *App) serviceAccountUnixExtend(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	id := r.PathValue("id")
+	input, err := unixInput(r)
+	if err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "service_accounts", validationError(), err.Error())
+		return
+	}
+	if err := a.mutate(r, item, "service_account.unix.extend", "service_account", id, unixMetadata(input.GIDNumber, input.Shell), func() error { return a.client.ExtendServiceAccountUnix(r.Context(), item.Token, id, input) }); err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "service_accounts", err, safeError(err))
+		return
+	}
+	serviceFlash(w, r, id, "Unix+attributes+enabled")
+}
+func (a *App) groupUnixExtend(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	id := r.PathValue("id")
+	gid, err := domain.ParseGID(strings.TrimSpace(r.FormValue("gidnumber")))
+	if err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "groups", validationError(), err.Error())
+		return
+	}
+	input := domain.GroupUnixExtend{GIDNumber: gid}
+	if err := a.mutate(r, item, "group.unix.extend", "group", id, unixMetadata(gid, nil), func() error { return a.client.ExtendGroupUnix(r.Context(), item.Token, id, input) }); err != nil {
+		a.mutationError(w, r, "Enable Unix attributes", "groups", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, "/groups/"+url.PathEscape(id)+"?flash=Unix+attributes+enabled", http.StatusSeeOther)
+}
