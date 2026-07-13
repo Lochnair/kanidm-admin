@@ -29,6 +29,7 @@ type Store struct {
 	preauth                    map[string]PreAuth
 	idle, absolute, preauthTTL time.Duration
 	now                        func() time.Time
+	onDelete                   func(Session)
 }
 
 func New(idle, absolute, preauthTTL time.Duration) *Store {
@@ -60,21 +61,37 @@ func (s *Store) NewSession(token, uuid, principal, display string) (Session, err
 }
 func (s *Store) Get(id string) (Session, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	item, ok := s.sessions[id]
 	if !ok {
+		s.mu.Unlock()
 		return Session{}, false
 	}
 	now := s.now()
 	if now.After(item.AbsoluteExpiry) || now.Sub(item.LastActivity) > s.idle {
 		delete(s.sessions, id)
+		hook := s.onDelete
+		s.mu.Unlock()
+		if hook != nil {
+			hook(item)
+		}
 		return Session{}, false
 	}
 	item.LastActivity = now
 	s.sessions[id] = item
+	s.mu.Unlock()
 	return item, true
 }
-func (s *Store) Delete(id string) { s.mu.Lock(); delete(s.sessions, id); s.mu.Unlock() }
+func (s *Store) Delete(id string) {
+	s.mu.Lock()
+	item, ok := s.sessions[id]
+	delete(s.sessions, id)
+	hook := s.onDelete
+	s.mu.Unlock()
+	if ok && hook != nil {
+		hook(item)
+	}
+}
+func (s *Store) SetDeleteHook(hook func(Session)) { s.mu.Lock(); s.onDelete = hook; s.mu.Unlock() }
 func (s *Store) MarkRecentAuth(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,15 +140,23 @@ func (s *Store) DeletePreAuth(id string) { s.mu.Lock(); delete(s.preauth, id); s
 func (s *Store) Cleanup() {
 	now := s.now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var deleted []Session
 	for id, item := range s.sessions {
 		if now.After(item.AbsoluteExpiry) || now.Sub(item.LastActivity) > s.idle {
 			delete(s.sessions, id)
+			deleted = append(deleted, item)
 		}
 	}
 	for id, item := range s.preauth {
 		if now.After(item.ExpiresAt) {
 			delete(s.preauth, id)
+		}
+	}
+	hook := s.onDelete
+	s.mu.Unlock()
+	if hook != nil {
+		for _, item := range deleted {
+			hook(item)
 		}
 	}
 }
