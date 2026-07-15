@@ -44,6 +44,81 @@ type UpdateOAuth2ClientInput struct {
 	RefreshTokenExpiry      *uint32
 }
 
+type OAuth2ClientUpdateValues struct {
+	DisplayName, LandingURL string
+	StrictRedirect          bool
+	AllowLocalhost          bool
+	ConsentPrompt           bool
+	PreferShortUsername     bool
+	RefreshTokenExpiry      *uint32
+}
+
+func (input UpdateOAuth2ClientInput) AttributeNames() []string {
+	attributes := make([]string, 0, 7)
+	if input.DisplayName != "" {
+		attributes = append(attributes, "displayname")
+	}
+	if input.LandingURL != "" {
+		attributes = append(attributes, "oauth2_rs_origin_landing")
+	}
+	if input.StrictRedirect != nil {
+		attributes = append(attributes, "oauth2_strict_redirect_uri")
+	}
+	if input.AllowLocalhost != nil {
+		attributes = append(attributes, "oauth2_allow_localhost_redirect")
+	}
+	if input.ConsentPrompt != nil {
+		attributes = append(attributes, "oauth2_consent_prompt_enable")
+	}
+	if input.PreferShortUsername != nil {
+		attributes = append(attributes, "oauth2_prefer_short_username")
+	}
+	if input.RefreshTokenExpiry != nil {
+		attributes = append(attributes, "oauth2_refresh_token_expiry")
+	}
+	return attributes
+}
+
+func DiffOAuth2ClientUpdate(current OAuth2Client, desired OAuth2ClientUpdateValues) (UpdateOAuth2ClientInput, error) {
+	if current.ClientType != "public" && current.ClientType != "confidential" {
+		return UpdateOAuth2ClientInput{}, errors.New("unsupported OAuth2 client type")
+	}
+
+	var input UpdateOAuth2ClientInput
+	if desired.DisplayName != current.DisplayName {
+		input.DisplayName = desired.DisplayName
+	}
+	if desired.LandingURL != current.LandingURL {
+		input.LandingURL = desired.LandingURL
+	}
+	if desired.StrictRedirect != effectiveBool(current.StrictRedirect, true) {
+		input.StrictRedirect = boolPointer(desired.StrictRedirect)
+	}
+	if desired.AllowLocalhost != effectiveBool(current.AllowLocalhost, false) {
+		input.AllowLocalhost = boolPointer(desired.AllowLocalhost)
+	}
+	if current.ClientType == "confidential" && desired.ConsentPrompt != effectiveBool(current.ConsentPrompt, false) {
+		input.ConsentPrompt = boolPointer(desired.ConsentPrompt)
+	}
+	if desired.PreferShortUsername != effectiveBool(current.PreferShortUsername, false) {
+		input.PreferShortUsername = boolPointer(desired.PreferShortUsername)
+	}
+	if desired.RefreshTokenExpiry != nil && (current.RefreshTokenExpiry == nil || *desired.RefreshTokenExpiry != *current.RefreshTokenExpiry) {
+		value := *desired.RefreshTokenExpiry
+		input.RefreshTokenExpiry = &value
+	}
+	return input, nil
+}
+
+func effectiveBool(value *bool, fallback bool) bool {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
+func boolPointer(value bool) *bool { return &value }
+
 func OAuth2ClientFromEntry(e Entry) (OAuth2Client, error) {
 	var out OAuth2Client
 	var err error

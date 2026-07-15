@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestOAuth2ClientFromEntryRejectsMultipleScalarValues(t *testing.T) {
 	entry := Entry{Attrs: map[string][]string{
@@ -35,5 +38,82 @@ func TestValidateHTTPURL(t *testing.T) {
 func TestParseUniqueWordsRejectsDuplicates(t *testing.T) {
 	if _, err := ParseUniqueWords("openid openid"); err == nil {
 		t.Fatal("accepted duplicate scopes")
+	}
+}
+
+func TestDiffOAuth2ClientUpdateUsesEffectiveBooleanDefaults(t *testing.T) {
+	current := OAuth2Client{
+		ClientType:  "public",
+		DisplayName: "App",
+		LandingURL:  "https://app.example/",
+	}
+	desired := OAuth2ClientUpdateValues{
+		DisplayName:    current.DisplayName,
+		LandingURL:     current.LandingURL,
+		StrictRedirect: true,
+	}
+	input, err := DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attributes := input.AttributeNames(); len(attributes) != 0 {
+		t.Fatalf("nil values matching form defaults changed attributes: %v", attributes)
+	}
+
+	desired.StrictRedirect = false
+	input, err = DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.StrictRedirect == nil || *input.StrictRedirect || !reflect.DeepEqual(input.AttributeNames(), []string{"oauth2_strict_redirect_uri"}) {
+		t.Fatalf("strict-redirect fallback change: %#v, attributes %v", input, input.AttributeNames())
+	}
+}
+
+func TestDiffOAuth2ClientUpdateIsTypeAwareAndMinimal(t *testing.T) {
+	currentExpiry := uint32(3600)
+	unchangedExpiry := uint32(3600)
+	current := OAuth2Client{
+		ClientType:         "public",
+		DisplayName:        "App",
+		LandingURL:         "https://app.example/",
+		RefreshTokenExpiry: &currentExpiry,
+	}
+	desired := OAuth2ClientUpdateValues{
+		DisplayName:         "Changed",
+		LandingURL:          current.LandingURL,
+		StrictRedirect:      true,
+		ConsentPrompt:       true,
+		PreferShortUsername: true,
+		RefreshTokenExpiry:  &unchangedExpiry,
+	}
+	input, err := DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"displayname", "oauth2_prefer_short_username"}
+	if !reflect.DeepEqual(input.AttributeNames(), want) {
+		t.Fatalf("attributes %v, want %v", input.AttributeNames(), want)
+	}
+	if input.ConsentPrompt != nil || input.RefreshTokenExpiry != nil {
+		t.Fatalf("public consent or unchanged expiry included: %#v", input)
+	}
+
+	current.ClientType = "confidential"
+	current.DisplayName = desired.DisplayName
+	desired.PreferShortUsername = false
+	input, err = DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(input.AttributeNames(), []string{"oauth2_consent_prompt_enable"}) || input.ConsentPrompt == nil || !*input.ConsentPrompt {
+		t.Fatalf("confidential consent change: %#v", input)
+	}
+}
+
+func TestDiffOAuth2ClientUpdateRejectsUnsupportedType(t *testing.T) {
+	_, err := DiffOAuth2ClientUpdate(OAuth2Client{}, OAuth2ClientUpdateValues{})
+	if err == nil {
+		t.Fatal("accepted an OAuth2 client with no supported type")
 	}
 }

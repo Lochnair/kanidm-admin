@@ -2,9 +2,12 @@ package kanidm
 
 import (
 	"context"
-	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
 )
 
 func TestOAuth2ClientPayloads(t *testing.T) {
@@ -33,5 +36,43 @@ func TestOAuth2ClientPayloads(t *testing.T) {
 	requireCaptured(t, joined, "POST /v1/oauth2/_public", "POST /v1/oauth2/_basic", "POST /v1/oauth2/app/_scopemap/group", "POST /v1/oauth2/app/_sup_scopemap/group", "POST /v1/oauth2/app/_claimmap/roles/group")
 	if !strings.Contains(joined, `"oauth2_strict_redirect_uri":["true"]`) {
 		t.Fatalf("payload mismatch:\n%s", joined)
+	}
+}
+
+func TestUpdateOAuth2ClientSendsOnlyPopulatedAttributes(t *testing.T) {
+	client, capture := newRequestCapture(t)
+	input := domain.UpdateOAuth2ClientInput{DisplayName: "Changed"}
+	if err := client.UpdateOAuth2Client(context.Background(), "alice-uat", "public-app", input); err != nil {
+		t.Fatal(err)
+	}
+
+	capture.mu.Lock()
+	calls := append([]capturedRequest(nil), capture.calls...)
+	capture.mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("captured %d requests, want 1", len(calls))
+	}
+	if calls[0].Method != "PATCH" || calls[0].Path != "/v1/oauth2/public-app" {
+		t.Fatalf("request %s %s", calls[0].Method, calls[0].Path)
+	}
+	var body domain.Entry
+	if err := json.Unmarshal([]byte(calls[0].Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.Entry{Attrs: map[string][]string{"displayname": {"Changed"}}}
+	if !reflect.DeepEqual(body, want) {
+		t.Fatalf("body %#v, want %#v", body, want)
+	}
+}
+
+func TestUpdateOAuth2ClientRejectsEmptyUpdateWithoutRequest(t *testing.T) {
+	client, capture := newRequestCapture(t)
+	if err := client.UpdateOAuth2Client(context.Background(), "alice-uat", "app", domain.UpdateOAuth2ClientInput{}); err == nil {
+		t.Fatal("empty update succeeded")
+	}
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	if len(capture.calls) != 0 {
+		t.Fatalf("empty update sent %d requests", len(capture.calls))
 	}
 }

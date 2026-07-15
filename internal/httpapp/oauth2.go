@@ -76,6 +76,11 @@ func (a *App) oauth2Detail(w http.ResponseWriter, r *http.Request) {
 func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 	item := current(r)
 	id := r.PathValue("id")
+	client, err := a.client.GetOAuth2Client(r.Context(), item.Token, id)
+	if err != nil || client == nil {
+		a.renderError(w, r, "OAuth2 client", "oauth2", notFound(err))
+		return
+	}
 	display := strings.TrimSpace(r.FormValue("displayname"))
 	landing := strings.TrimSpace(r.FormValue("landing_url"))
 	if display == "" {
@@ -87,7 +92,7 @@ func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	strict, localhost, consent, short := r.FormValue("strict_redirect") == "on", r.FormValue("allow_localhost") == "on", r.FormValue("consent_prompt") == "on", r.FormValue("prefer_short_username") == "on"
-	input := domain.UpdateOAuth2ClientInput{DisplayName: display, LandingURL: landing, StrictRedirect: &strict, AllowLocalhost: &localhost, ConsentPrompt: &consent, PreferShortUsername: &short}
+	desired := domain.OAuth2ClientUpdateValues{DisplayName: display, LandingURL: landing, StrictRedirect: strict, AllowLocalhost: localhost, ConsentPrompt: consent, PreferShortUsername: short}
 	if raw := strings.TrimSpace(r.FormValue("refresh_token_expiry")); raw != "" {
 		value, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || value == 0 {
@@ -95,9 +100,19 @@ func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v := uint32(value)
-		input.RefreshTokenExpiry = &v
+		desired.RefreshTokenExpiry = &v
 	}
-	if err := a.mutate(r, item, "oauth2.update", "oauth2_client", id, map[string]string{"attributes": "displayname,landing_url,validated_settings"}, func() error { return a.client.UpdateOAuth2Client(r.Context(), item.Token, id, input) }); err != nil {
+	input, err := domain.DiffOAuth2ClientUpdate(*client, desired)
+	if err != nil {
+		a.mutationError(w, r, "OAuth2 client", "oauth2", validationError(), "The OAuth2 client type returned by Kanidm is unsupported.")
+		return
+	}
+	attributes := input.AttributeNames()
+	if len(attributes) == 0 {
+		oauthFlash(w, r, id, "No+changes+to+save")
+		return
+	}
+	if err := a.mutate(r, item, "oauth2.update", "oauth2_client", id, map[string]string{"attributes": strings.Join(attributes, ",")}, func() error { return a.client.UpdateOAuth2Client(r.Context(), item.Token, id, input) }); err != nil {
 		a.mutationError(w, r, "OAuth2 client", "oauth2", err, safeError(err))
 		return
 	}
