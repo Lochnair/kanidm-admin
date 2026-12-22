@@ -55,6 +55,9 @@ func (c *Client) CreateConfidentialOAuth2Client(ctx context.Context, token strin
 
 func (c *Client) UpdateOAuth2Client(ctx context.Context, token, name string, input domain.UpdateOAuth2ClientInput) error {
 	attrs := map[string][]string{}
+	if input.Name != "" {
+		attrs["name"] = []string{input.Name}
+	}
 	if input.DisplayName != "" {
 		attrs["displayname"] = []string{input.DisplayName}
 	}
@@ -80,6 +83,16 @@ func (c *Client) UpdateOAuth2Client(ctx context.Context, token, name string, inp
 		return errors.New("empty OAuth2 update")
 	}
 	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: attrs}, nil)
+	return err
+}
+
+func (c *Client) ClearOAuth2RefreshTokenExpiry(ctx context.Context, token, name string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/oauth2/"+escape(name)+"/_attr/oauth2_refresh_token_expiry", token, []string{}, nil)
+	return err
+}
+
+func (c *Client) ResetOAuth2BasicSecret(ctx context.Context, token, name string) error {
+	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: map[string][]string{"oauth2_rs_basic_secret": {}}}, nil)
 	return err
 }
 

@@ -124,6 +124,7 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /oauth2/{id}/claim-maps/set", a.oauth2ClaimMapSet)
 	protected.HandleFunc("POST /oauth2/{id}/claim-maps/delete", a.oauth2ClaimMapDelete)
 	protected.HandleFunc("POST /oauth2/{id}/secret", a.oauth2SecretReveal)
+	protected.HandleFunc("POST /oauth2/{id}/secret/reset", a.oauth2SecretReset)
 	protected.HandleFunc("GET /oauth2/{id}/delete", a.oauth2DeletePage)
 	protected.HandleFunc("POST /oauth2/{id}/delete", a.oauth2Delete)
 	protected.HandleFunc("GET /service-accounts", a.serviceAccountList)

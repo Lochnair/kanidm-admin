@@ -36,25 +36,43 @@ type CreateOAuth2ClientInput struct {
 }
 
 type UpdateOAuth2ClientInput struct {
+	Name                    string
 	DisplayName, LandingURL string
 	StrictRedirect          *bool
 	AllowLocalhost          *bool
 	ConsentPrompt           *bool
 	PreferShortUsername     *bool
 	RefreshTokenExpiry      *uint32
+	ClearRefreshTokenExpiry bool
 }
 
 type OAuth2ClientUpdateValues struct {
+	Name                    string
 	DisplayName, LandingURL string
 	StrictRedirect          bool
 	AllowLocalhost          bool
 	ConsentPrompt           bool
 	PreferShortUsername     bool
 	RefreshTokenExpiry      *uint32
+	ClearRefreshTokenExpiry bool
+}
+
+func (input UpdateOAuth2ClientInput) HasPatchAttrs() bool {
+	return input.Name != "" ||
+		input.DisplayName != "" ||
+		input.LandingURL != "" ||
+		input.StrictRedirect != nil ||
+		input.AllowLocalhost != nil ||
+		input.ConsentPrompt != nil ||
+		input.PreferShortUsername != nil ||
+		input.RefreshTokenExpiry != nil
 }
 
 func (input UpdateOAuth2ClientInput) AttributeNames() []string {
-	attributes := make([]string, 0, 7)
+	attributes := make([]string, 0, 8)
+	if input.Name != "" {
+		attributes = append(attributes, "name")
+	}
 	if input.DisplayName != "" {
 		attributes = append(attributes, "displayname")
 	}
@@ -73,7 +91,7 @@ func (input UpdateOAuth2ClientInput) AttributeNames() []string {
 	if input.PreferShortUsername != nil {
 		attributes = append(attributes, "oauth2_prefer_short_username")
 	}
-	if input.RefreshTokenExpiry != nil {
+	if input.RefreshTokenExpiry != nil || input.ClearRefreshTokenExpiry {
 		attributes = append(attributes, "oauth2_refresh_token_expiry")
 	}
 	return attributes
@@ -85,6 +103,9 @@ func DiffOAuth2ClientUpdate(current OAuth2Client, desired OAuth2ClientUpdateValu
 	}
 
 	var input UpdateOAuth2ClientInput
+	if desired.Name != "" && desired.Name != current.Name {
+		input.Name = desired.Name
+	}
 	if desired.DisplayName != current.DisplayName {
 		input.DisplayName = desired.DisplayName
 	}
@@ -97,15 +118,21 @@ func DiffOAuth2ClientUpdate(current OAuth2Client, desired OAuth2ClientUpdateValu
 	if desired.AllowLocalhost != effectiveBool(current.AllowLocalhost, false) {
 		input.AllowLocalhost = boolPointer(desired.AllowLocalhost)
 	}
-	if current.ClientType == "confidential" && desired.ConsentPrompt != effectiveBool(current.ConsentPrompt, false) {
+	// Kanidm enables consent prompts by default and only allows toggling the attribute
+	// on confidential (basic) resource servers.
+	if current.ClientType == "confidential" && desired.ConsentPrompt != effectiveBool(current.ConsentPrompt, true) {
 		input.ConsentPrompt = boolPointer(desired.ConsentPrompt)
 	}
 	if desired.PreferShortUsername != effectiveBool(current.PreferShortUsername, false) {
 		input.PreferShortUsername = boolPointer(desired.PreferShortUsername)
 	}
-	if desired.RefreshTokenExpiry != nil && (current.RefreshTokenExpiry == nil || *desired.RefreshTokenExpiry != *current.RefreshTokenExpiry) {
-		value := *desired.RefreshTokenExpiry
-		input.RefreshTokenExpiry = &value
+	if desired.RefreshTokenExpiry != nil {
+		if current.RefreshTokenExpiry == nil || *desired.RefreshTokenExpiry != *current.RefreshTokenExpiry {
+			value := *desired.RefreshTokenExpiry
+			input.RefreshTokenExpiry = &value
+		}
+	} else if desired.ClearRefreshTokenExpiry && current.RefreshTokenExpiry != nil {
+		input.ClearRefreshTokenExpiry = true
 	}
 	return input, nil
 }

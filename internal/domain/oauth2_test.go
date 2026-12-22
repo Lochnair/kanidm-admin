@@ -102,12 +102,35 @@ func TestDiffOAuth2ClientUpdateIsTypeAwareAndMinimal(t *testing.T) {
 	current.ClientType = "confidential"
 	current.DisplayName = desired.DisplayName
 	desired.PreferShortUsername = false
+	desired.ConsentPrompt = true
 	input, err = DiffOAuth2ClientUpdate(current, desired)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(input.AttributeNames(), []string{"oauth2_consent_prompt_enable"}) || input.ConsentPrompt == nil || !*input.ConsentPrompt {
-		t.Fatalf("confidential consent change: %#v", input)
+	if len(input.AttributeNames()) != 0 {
+		t.Fatalf("nil confidential consent prompt with desired=true should be a no-op, got %#v", input)
+	}
+
+	desired.ConsentPrompt = false
+	input, err = DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(input.AttributeNames(), []string{"oauth2_consent_prompt_enable"}) || input.ConsentPrompt == nil || *input.ConsentPrompt {
+		t.Fatalf("confidential consent disable change: %#v", input)
+	}
+
+	desired.ConsentPrompt = true
+	desired.Name = "renamed-client"
+	desired.RefreshTokenExpiry = nil
+	desired.ClearRefreshTokenExpiry = true
+	input, err = DiffOAuth2ClientUpdate(current, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRenameClear := []string{"name", "oauth2_refresh_token_expiry"}
+	if !reflect.DeepEqual(input.AttributeNames(), wantRenameClear) || input.Name != "renamed-client" || !input.ClearRefreshTokenExpiry {
+		t.Fatalf("rename+clear expiry diff: %#v", input)
 	}
 }
 

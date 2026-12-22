@@ -32,8 +32,22 @@ func TestOAuth2ClientPayloads(t *testing.T) {
 	if err := client.SetOAuth2ClaimMap(ctx, "alice-uat", "app", "roles", "group", []string{"admin"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.ClearOAuth2RefreshTokenExpiry(ctx, "alice-uat", "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ResetOAuth2BasicSecret(ctx, "alice-uat", "app"); err != nil {
+		t.Fatal(err)
+	}
 	joined := capture.joined()
-	requireCaptured(t, joined, "POST /v1/oauth2/_public", "POST /v1/oauth2/_basic", "POST /v1/oauth2/app/_scopemap/group", "POST /v1/oauth2/app/_sup_scopemap/group", "POST /v1/oauth2/app/_claimmap/roles/group")
+	requireCaptured(t, joined,
+		"POST /v1/oauth2/_public",
+		"POST /v1/oauth2/_basic",
+		"POST /v1/oauth2/app/_scopemap/group",
+		"POST /v1/oauth2/app/_sup_scopemap/group",
+		"POST /v1/oauth2/app/_claimmap/roles/group",
+		`DELETE /v1/oauth2/app/_attr/oauth2_refresh_token_expiry Bearer alice-uat []`,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"oauth2_rs_basic_secret":[]}}`,
+	)
 	if !strings.Contains(joined, `"oauth2_strict_redirect_uri":["true"]`) {
 		t.Fatalf("payload mismatch:\n%s", joined)
 	}

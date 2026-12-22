@@ -91,8 +91,16 @@ func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 		a.mutationError(w, r, "OAuth2 client", "oauth2", validationError(), err.Error())
 		return
 	}
+	name := client.Name
+	if r.Form.Has("name") {
+		name = strings.TrimSpace(r.FormValue("name"))
+		if !safeName.MatchString(name) {
+			a.mutationError(w, r, "OAuth2 client", "oauth2", validationError(), "Internal resource-server name must use lowercase letters, numbers, dot, underscore or hyphen.")
+			return
+		}
+	}
 	strict, localhost, consent, short := r.FormValue("strict_redirect") == "on", r.FormValue("allow_localhost") == "on", r.FormValue("consent_prompt") == "on", r.FormValue("prefer_short_username") == "on"
-	desired := domain.OAuth2ClientUpdateValues{DisplayName: display, LandingURL: landing, StrictRedirect: strict, AllowLocalhost: localhost, ConsentPrompt: consent, PreferShortUsername: short}
+	desired := domain.OAuth2ClientUpdateValues{Name: name, DisplayName: display, LandingURL: landing, StrictRedirect: strict, AllowLocalhost: localhost, ConsentPrompt: consent, PreferShortUsername: short}
 	if raw := strings.TrimSpace(r.FormValue("refresh_token_expiry")); raw != "" {
 		value, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || value == 0 {
@@ -101,6 +109,8 @@ func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 		}
 		v := uint32(value)
 		desired.RefreshTokenExpiry = &v
+	} else if r.Form.Has("refresh_token_expiry") {
+		desired.ClearRefreshTokenExpiry = true
 	}
 	input, err := domain.DiffOAuth2ClientUpdate(*client, desired)
 	if err != nil {
@@ -112,11 +122,26 @@ func (a *App) oauth2Edit(w http.ResponseWriter, r *http.Request) {
 		oauthFlash(w, r, id, "No+changes+to+save")
 		return
 	}
-	if err := a.mutate(r, item, "oauth2.update", "oauth2_client", id, map[string]string{"attributes": strings.Join(attributes, ",")}, func() error { return a.client.UpdateOAuth2Client(r.Context(), item.Token, id, input) }); err != nil {
+	nextID := id
+	if input.Name != "" {
+		nextID = input.Name
+	}
+	op := func() error {
+		if input.HasPatchAttrs() {
+			if err := a.client.UpdateOAuth2Client(r.Context(), item.Token, id, input); err != nil {
+				return err
+			}
+		}
+		if input.ClearRefreshTokenExpiry {
+			return a.client.ClearOAuth2RefreshTokenExpiry(r.Context(), item.Token, nextID)
+		}
+		return nil
+	}
+	if err := a.mutate(r, item, "oauth2.update", "oauth2_client", id, map[string]string{"attributes": strings.Join(attributes, ",")}, op); err != nil {
 		a.mutationError(w, r, "OAuth2 client", "oauth2", err, safeError(err))
 		return
 	}
-	oauthFlash(w, r, id, "OAuth2+client+updated")
+	oauthFlash(w, r, nextID, "OAuth2+client+updated")
 }
 func oauthFlash(w http.ResponseWriter, r *http.Request, id, flash string) {
 	http.Redirect(w, r, "/oauth2/"+url.PathEscape(id)+"?flash="+flash, http.StatusSeeOther)
@@ -266,6 +291,22 @@ func (a *App) oauth2SecretReveal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Pragma", "no-cache")
 	data := templates.SecretData{LayoutData: a.layout(r, "Confidential client secret", "oauth2"), Kind: "OAuth2 client secret", Secret: secret, BackURL: "/oauth2/" + url.PathEscape(id)}
 	a.render(w, r, http.StatusOK, templates.Secret(data))
+}
+func (a *App) oauth2SecretReset(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/oauth2/"+url.PathEscape(id)) {
+		return
+	}
+	if r.FormValue("confirmation") != id {
+		a.mutationError(w, r, "Reset confidential secret", "oauth2", validationError(), "Confirmation did not match the client name.")
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.secret.reset", "oauth2_client", id, nil, func() error { return a.client.ResetOAuth2BasicSecret(r.Context(), item.Token, id) }); err != nil {
+		a.mutationError(w, r, "Reset confidential secret", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, "Confidential+client+secret+reset")
 }
 func (a *App) oauth2DeletePage(w http.ResponseWriter, r *http.Request) {
 	client, groups, err := a.loadOAuth2(r)

@@ -62,6 +62,14 @@ func newOAuth2EditPanel(t *testing.T, entry domain.Entry, recorder *audit.Record
 		capture.requests = append(capture.requests, oauth2EditRequest{Method: r.Method, Path: r.URL.Path, Bearer: r.Header.Get("Authorization"), Body: string(body)})
 		capture.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/oauth2/demo/_attr/oauth2_refresh_token_expiry" && r.Method == http.MethodDelete {
+			io.WriteString(w, "null")
+			return
+		}
+		if r.URL.Path == "/v1/oauth2/demo-renamed/_attr/oauth2_refresh_token_expiry" && r.Method == http.MethodDelete {
+			io.WriteString(w, "null")
+			return
+		}
 		if r.URL.Path != "/v1/oauth2/demo" {
 			http.NotFound(w, r)
 			return
@@ -247,22 +255,20 @@ func TestOAuth2PublicCheckboxEditSendsOnlyChangedAttribute(t *testing.T) {
 }
 
 func TestOAuth2ConfidentialConsentPromptDiffing(t *testing.T) {
-	t.Run("changed", func(t *testing.T) {
+	t.Run("disabled from default", func(t *testing.T) {
 		panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("confidential"), audit.New("", true))
 		form := oauth2EditForm(item)
-		form.Set("consent_prompt", "on")
+		// consent_prompt omitted (unchecked) disables Kanidm's default-enabled consent prompt.
 		resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/edit", panel.cfg.Origin(), form)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusSeeOther {
 			t.Fatalf("status %d", resp.StatusCode)
 		}
-		assertOAuth2Patch(t, capture, map[string][]string{"oauth2_consent_prompt_enable": {"true"}})
+		assertOAuth2Patch(t, capture, map[string][]string{"oauth2_consent_prompt_enable": {"false"}})
 	})
 
-	t.Run("unchanged", func(t *testing.T) {
-		entry := oauth2EditEntry("confidential")
-		entry.Attrs["oauth2_consent_prompt_enable"] = []string{"true"}
-		panel, browser, item, capture := newOAuth2EditPanel(t, entry, audit.New("", true))
+	t.Run("unchanged default enabled", func(t *testing.T) {
+		panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("confidential"), audit.New("", true))
 		form := oauth2EditForm(item)
 		form.Set("consent_prompt", "on")
 		resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/edit", panel.cfg.Origin(), form)
@@ -272,6 +278,65 @@ func TestOAuth2ConfidentialConsentPromptDiffing(t *testing.T) {
 		}
 		assertNoOAuth2Patch(t, capture)
 	})
+
+	t.Run("re-enabled from false", func(t *testing.T) {
+		entry := oauth2EditEntry("confidential")
+		entry.Attrs["oauth2_consent_prompt_enable"] = []string{"false"}
+		panel, browser, item, capture := newOAuth2EditPanel(t, entry, audit.New("", true))
+		form := oauth2EditForm(item)
+		form.Set("consent_prompt", "on")
+		resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/edit", panel.cfg.Origin(), form)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		assertOAuth2Patch(t, capture, map[string][]string{"oauth2_consent_prompt_enable": {"true"}})
+	})
+}
+
+func TestOAuth2EditRenameAndClearRefreshTokenExpiry(t *testing.T) {
+	entry := oauth2EditEntry("public")
+	entry.Attrs["oauth2_refresh_token_expiry"] = []string{"3600"}
+	panel, browser, item, capture := newOAuth2EditPanel(t, entry, audit.New("", true))
+	form := oauth2EditForm(item)
+	form.Set("name", "demo-renamed")
+	form.Set("refresh_token_expiry", "")
+	resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/edit", panel.cfg.Origin(), form)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/oauth2/demo-renamed?flash=OAuth2+client+updated" {
+		t.Fatalf("response %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	assertOAuth2Patch(t, capture, map[string][]string{"name": {"demo-renamed"}})
+	foundDelete := false
+	for _, req := range capture.snapshot() {
+		if req.Method == http.MethodDelete && req.Path == "/v1/oauth2/demo-renamed/_attr/oauth2_refresh_token_expiry" && req.Body == "[]" {
+			foundDelete = true
+		}
+	}
+	if !foundDelete {
+		t.Fatalf("missing DELETE refresh_token_expiry in %#v", capture.snapshot())
+	}
+}
+
+func TestOAuth2SecretResetRequiresRecentAuthAndConfirmation(t *testing.T) {
+	panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("confidential"), audit.New("", true))
+	resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/secret/reset", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "confirmation": {"demo"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/reauth?") {
+		t.Fatalf("expected reauth redirect, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	panel.store.MarkRecentAuth(item.ID)
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/secret/reset", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "confirmation": {"wrong"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong confirmation status %d", resp.StatusCode)
+	}
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/secret/reset", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "confirmation": {"demo"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/oauth2/demo?flash=Confidential+client+secret+reset" {
+		t.Fatalf("reset response %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	assertOAuth2Patch(t, capture, map[string][]string{"oauth2_rs_basic_secret": {}})
 }
 
 func TestOAuth2EditIncludesMultipleChangedFieldsOnly(t *testing.T) {

@@ -33,6 +33,13 @@ func TestOAuth2ConsentPromptIsRenderedOnlyForConfidentialClients(t *testing.T) {
 			if got != test.want {
 				t.Fatalf("consent-prompt control rendered=%t, want %t", got, test.want)
 			}
+			if test.want && !strings.Contains(output.String(), `name="consent_prompt" checked`) {
+				t.Fatalf("confidential consent-prompt should default checked when nil: %s", output.String())
+			}
+			gotReset := strings.Contains(output.String(), `/oauth2/app/secret/reset`)
+			if gotReset != test.want {
+				t.Fatalf("secret reset rendered=%t, want %t", gotReset, test.want)
+			}
 		})
 	}
 }
