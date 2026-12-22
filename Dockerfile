@@ -7,7 +7,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/kanidm-admin ./cmd/kanidm-admin
 RUN mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/kanidm-admin /kanidm-admin
 COPY --from=build --chown=65532:65532 /out/data /var/lib/kanidm-admin
 ENV KANIDM_ADMIN_LISTEN=0.0.0.0:8080 \
