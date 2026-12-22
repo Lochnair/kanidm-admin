@@ -17,7 +17,7 @@ func testPublicKey(algorithm string) string {
 }
 
 func TestParseSSHKeyAlgorithmsAndFingerprint(t *testing.T) {
-	for _, algorithm := range []string{"ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256"} {
+	for _, algorithm := range []string{"ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"} {
 		raw := testPublicKey(algorithm)
 		key, err := ParseSSHKey("primary", raw)
 		if err != nil {
