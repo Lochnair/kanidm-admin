@@ -34,12 +34,15 @@ const (
 )
 
 type APIError struct {
-	Category               Category
-	Status                 int
-	Operation, SafeMessage string
+	Category                     Category
+	Status                       int
+	Operation, SafeMessage, Code string
 }
 
 func (e *APIError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("kanidm %s: %s (status %d, code %s)", e.Operation, e.Category, e.Status, e.Code)
+	}
 	return fmt.Sprintf("kanidm %s: %s (status %d)", e.Operation, e.Category, e.Status)
 }
 func IsCategory(err error, category Category) bool {
@@ -119,8 +122,8 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return resp, classify(method+" "+path, resp.StatusCode)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return resp, classifyWithCode(method+" "+path, resp.StatusCode, parseErrorCode(raw))
 	}
 	if out != nil {
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil && !errors.Is(err, io.EOF) {
@@ -128,6 +131,49 @@ func (c *Client) do(ctx context.Context, method, path, token string, body any, o
 		}
 	}
 	return resp, nil
+}
+
+func classifyWithCode(op string, status int, code string) *APIError {
+	apiErr := classify(op, status).(*APIError)
+	apiErr.Code = code
+	return apiErr
+}
+
+func parseErrorCode(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var plain string
+	if json.Unmarshal(trimmed, &plain) == nil {
+		return sanitizeErrorCode(plain)
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &obj) == nil && len(obj) == 1 {
+		for key, val := range obj {
+			if strings.EqualFold(key, "OperationError") {
+				if inner := parseErrorCode(val); inner != "" {
+					return inner
+				}
+			}
+			return sanitizeErrorCode(key)
+		}
+	}
+	return ""
+}
+
+func sanitizeErrorCode(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return ""
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return ""
+	}
+	return strings.ToLower(value)
 }
 
 func classify(op string, status int) error {
@@ -189,7 +235,8 @@ func (c *Client) AuthStep(ctx context.Context, flowToken string, step any) (Auth
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return AuthResponse{}, "", classify("POST /v1/auth", resp.StatusCode)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return AuthResponse{}, "", classifyWithCode("POST /v1/auth", resp.StatusCode, parseErrorCode(raw))
 	}
 	var result AuthResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {

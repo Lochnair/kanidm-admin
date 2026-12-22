@@ -1,11 +1,13 @@
 package httpapp
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/Lochnair/kanidm-admin/v2/internal/kanidm"
 	"github.com/Lochnair/kanidm-admin/v2/web/templates"
 )
 
@@ -49,15 +51,28 @@ func (a *App) reauthenticate(w http.ResponseWriter, r *http.Request) {
 		a.render(w, r, http.StatusBadRequest, templates.Reauth(data))
 		return
 	}
-	if err := a.client.Reauthenticate(r.Context(), item.Token, password, totp); err != nil {
+	elevatedToken, err := a.client.Reauthenticate(r.Context(), item.Token, item.Principal, password, totp)
+	password, totp = "", ""
+	if err != nil {
+		attrs := []any{"request_id", rid(r), "operator_uuid", item.UserUUID, "operator_spn", item.Principal, "category", categoryOf(err)}
+		var apiErr *kanidm.APIError
+		if errors.As(err, &apiErr) {
+			attrs = append(attrs, "operation", apiErr.Operation, "status", apiErr.Status)
+			if apiErr.Code != "" {
+				attrs = append(attrs, "kanidm_error", apiErr.Code)
+			}
+		}
+		a.logger.Warn("reauthentication failed", attrs...)
 		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
 		data.Error = safeError(err)
 		a.render(w, r, statusFor(err), templates.Reauth(data))
 		return
 	}
-	if !a.sessions.MarkRecentAuth(item.ID) {
+	if !a.sessions.MarkRecentAuthWithToken(item.ID, elevatedToken) {
+		elevatedToken = ""
 		a.errorText(w, http.StatusUnauthorized, "Session expired")
 		return
 	}
+	elevatedToken = ""
 	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }

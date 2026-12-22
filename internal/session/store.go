@@ -93,6 +93,9 @@ func (s *Store) Delete(id string) {
 }
 func (s *Store) SetDeleteHook(hook func(Session)) { s.mu.Lock(); s.onDelete = hook; s.mu.Unlock() }
 func (s *Store) MarkRecentAuth(id string) bool {
+	return s.MarkRecentAuthWithToken(id, "")
+}
+func (s *Store) MarkRecentAuthWithToken(id, token string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, ok := s.sessions[id]
@@ -100,6 +103,9 @@ func (s *Store) MarkRecentAuth(id string) bool {
 		return false
 	}
 	item.RecentAuthAt = s.now()
+	if token != "" {
+		item.Token = token
+	}
 	s.sessions[id] = item
 	return true
 }

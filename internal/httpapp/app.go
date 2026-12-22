@@ -429,6 +429,7 @@ func (a *App) loginCredential(w http.ResponseWriter, r *http.Request) {
 		a.loginFailure(w, r, "Authentication could not be completed.")
 		return
 	}
+	a.sessions.MarkRecentAuth(item.ID)
 	a.sessions.DeletePreAuth(pre.ID)
 	a.clearCookie(w, session.PreAuthCookieName)
 	a.setCookie(w, session.CookieName, item.ID, int(a.cfg.SessionAbsoluteTimeout.Seconds()))
@@ -695,7 +696,15 @@ func (a *App) mutate(r *http.Request, item session.Session, action, targetType, 
 		result, category = "failure", categoryOf(err)
 	}
 	auditErr := a.audit.Record(a.event(r, item, action, targetType, targetID, result, category, metadata))
-	a.logger.Info("administrative mutation", "request_id", rid(r), "operator_uuid", item.UserUUID, "operator_spn", item.Principal, "action", action, "target_type", targetType, "target_id", targetID, "result", result, "api_category", category)
+	logArgs := []any{"request_id", rid(r), "operator_uuid", item.UserUUID, "operator_spn", item.Principal, "action", action, "target_type", targetType, "target_id", targetID, "result", result, "api_category", category}
+	var apiErr *kanidm.APIError
+	if errors.As(err, &apiErr) {
+		logArgs = append(logArgs, "status", apiErr.Status, "operation", apiErr.Operation)
+		if apiErr.Code != "" {
+			logArgs = append(logArgs, "kanidm_error", apiErr.Code)
+		}
+	}
+	a.logger.Info("administrative mutation", logArgs...)
 	if auditErr != nil {
 		return auditErr
 	}
