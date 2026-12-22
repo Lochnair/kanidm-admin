@@ -74,11 +74,60 @@ func (a *App) serviceAccountEdit(w http.ResponseWriter, r *http.Request) {
 		a.mutationError(w, r, "Service account", "service_accounts", validationError(), "Display name and managing group are required.")
 		return
 	}
-	if err := a.mutate(r, item, "service_account.update", "service_account", id, map[string]string{"attributes": "displayname,entry_managed_by"}, func() error { return a.client.UpdateServiceAccount(r.Context(), item.Token, id, input) }); err != nil {
+	attrs := []string{"displayname", "entry_managed_by"}
+	nextID := id
+	if r.Form.Has("name") {
+		name := strings.TrimSpace(r.FormValue("name"))
+		if !safeName.MatchString(name) {
+			a.mutationError(w, r, "Service account", "service_accounts", validationError(), "Name must use lowercase letters, numbers, dot, underscore or hyphen.")
+			return
+		}
+		if name != id {
+			input.Name = name
+			nextID = name
+			attrs = append([]string{"name"}, attrs...)
+		}
+	}
+	if r.Form.Has("emails") {
+		emails, err := domain.ParseEmails(r.FormValue("emails"))
+		if err != nil {
+			a.mutationError(w, r, "Service account", "service_accounts", validationError(), err.Error())
+			return
+		}
+		input.Emails = &emails
+		attrs = append(attrs, "mail")
+	}
+	if err := a.mutate(r, item, "service_account.update", "service_account", id, map[string]string{"attributes": strings.Join(attrs, ",")}, func() error { return a.client.UpdateServiceAccount(r.Context(), item.Token, id, input) }); err != nil {
 		a.mutationError(w, r, "Service account", "service_accounts", err, safeError(err))
 		return
 	}
-	serviceFlash(w, r, id, "Service+account+updated")
+	serviceFlash(w, r, nextID, "Service+account+updated")
+}
+func (a *App) serviceAccountValidity(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/service-accounts/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	item := current(r)
+	account, err := a.client.GetServiceAccount(r.Context(), item.Token, id)
+	if err != nil || account == nil {
+		a.renderError(w, r, "Service account", "service_accounts", notFound(err))
+		return
+	}
+	a.updateAccountValidity(w, r, id, accountValidityOps{
+		title:            "Account validity",
+		active:           "service_accounts",
+		targetType:       "service_account",
+		actionName:       "service_account.validity.update",
+		backURL:          backURL,
+		currentValidFrom: account.ValidFrom,
+		currentExpireAt:  account.ExpireAt,
+		setValidFrom:     func(v string) error { return a.client.SetServiceAccountValidFrom(r.Context(), item.Token, id, v) },
+		clearValidFrom:   func() error { return a.client.ClearServiceAccountValidFrom(r.Context(), item.Token, id) },
+		setExpireAt:      func(v string) error { return a.client.SetServiceAccountExpireAt(r.Context(), item.Token, id, v) },
+		clearExpireAt:    func() error { return a.client.ClearServiceAccountExpireAt(r.Context(), item.Token, id) },
+	})
 }
 func serviceFlash(w http.ResponseWriter, r *http.Request, id, flash string) {
 	http.Redirect(w, r, "/service-accounts/"+url.PathEscape(id)+"?flash="+flash, http.StatusSeeOther)

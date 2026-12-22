@@ -39,13 +39,39 @@ func (c *Client) CreateServiceAccount(ctx context.Context, token string, input d
 }
 func (c *Client) UpdateServiceAccount(ctx context.Context, token, id string, input domain.UpdateServiceAccountInput) error {
 	attrs := map[string][]string{}
+	if input.Name != "" {
+		attrs["name"] = []string{input.Name}
+	}
 	if input.DisplayName != "" {
 		attrs["displayname"] = []string{input.DisplayName}
 	}
 	if input.ManagedBy != "" {
 		attrs["entry_managed_by"] = []string{input.ManagedBy}
 	}
+	if input.Emails != nil {
+		if len(*input.Emails) == 0 {
+			attrs["mail"] = []string{}
+		} else {
+			attrs["mail"] = append([]string(nil), (*input.Emails)...)
+		}
+	}
 	_, err := c.do(ctx, http.MethodPatch, "/v1/service_account/"+escape(id), token, domain.Entry{Attrs: attrs}, nil)
+	return err
+}
+func (c *Client) SetServiceAccountValidFrom(ctx context.Context, token, id, rfc3339 string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/service_account/"+escape(id)+"/_attr/account_valid_from", token, []string{rfc3339}, nil)
+	return err
+}
+func (c *Client) ClearServiceAccountValidFrom(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id)+"/_attr/account_valid_from", token, []string{}, nil)
+	return err
+}
+func (c *Client) SetServiceAccountExpireAt(ctx context.Context, token, id, rfc3339 string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/service_account/"+escape(id)+"/_attr/account_expire", token, []string{rfc3339}, nil)
+	return err
+}
+func (c *Client) ClearServiceAccountExpireAt(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id)+"/_attr/account_expire", token, []string{}, nil)
 	return err
 }
 func (c *Client) DeleteServiceAccount(ctx context.Context, token, id string) error {

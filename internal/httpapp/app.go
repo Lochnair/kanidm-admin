@@ -137,6 +137,7 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /service-accounts", a.serviceAccountCreate)
 	protected.HandleFunc("GET /service-accounts/{id}", a.serviceAccountDetail)
 	protected.HandleFunc("POST /service-accounts/{id}/edit", a.serviceAccountEdit)
+	protected.HandleFunc("POST /service-accounts/{id}/validity", a.serviceAccountValidity)
 	protected.HandleFunc("GET /service-accounts/{id}/delete", a.serviceAccountDeletePage)
 	protected.HandleFunc("POST /service-accounts/{id}/delete", a.serviceAccountDelete)
 	protected.HandleFunc("POST /service-accounts/{id}/api-tokens", a.serviceAccountTokenCreate)

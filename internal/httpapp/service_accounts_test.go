@@ -1,13 +1,17 @@
 package httpapp
 
 import (
-	"github.com/Lochnair/kanidm-admin/v2/internal/audit"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/audit"
 )
 
 func TestServiceAccountTokenSecretIsProtectedAndDefaultsReadOnly(t *testing.T) {
@@ -59,6 +63,68 @@ func TestServiceAccountDeletionAndTokenExpiryValidation(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("%s status %d", tc.path, resp.StatusCode)
+		}
+	}
+}
+
+func TestServiceAccountEditEmailsRenameAndValidity(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	ks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path+" "+string(body))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/service_account/svc2" {
+			json.NewEncoder(w).Encode(map[string]any{"attrs": map[string][]string{
+				"uuid":             {"sa-1"},
+				"name":             {"svc2"},
+				"displayname":      {"Service Two"},
+				"entry_managed_by": {"ops"},
+			}})
+			return
+		}
+		io.WriteString(w, "null")
+	}))
+	defer ks.Close()
+
+	p := newPanel(t, ks.URL, audit.New("", true))
+	defer p.server.Close()
+	client := browser(t)
+	item, _ := attachSession(t, p, client, "alice", "alice-uat")
+	p.store.MarkRecentAuth(item.ID)
+
+	resp := postForm(t, client, p.server.URL+"/service-accounts/svc/edit", p.cfg.Origin(), url.Values{
+		"csrf":        {item.CSRF},
+		"name":        {"svc2"},
+		"displayname": {"Service Two"},
+		"managed_by":  {"ops"},
+		"emails":      {"svc@example.test"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/service-accounts/svc2?flash=Service+account+updated" {
+		t.Fatalf("service account edit response %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	resp = postForm(t, client, p.server.URL+"/service-accounts/svc2/validity", p.cfg.Origin(), url.Values{
+		"csrf":   {item.CSRF},
+		"action": {"lock"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/service-accounts/svc2?flash=Account+locked+immediately" {
+		t.Fatalf("service account validity response %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	mu.Lock()
+	joined := strings.Join(calls, "\n")
+	mu.Unlock()
+	for _, want := range []string{
+		`PATCH /v1/service_account/svc {"attrs":{"displayname":["Service Two"],"entry_managed_by":["ops"],"mail":["svc@example.test"],"name":["svc2"]}}`,
+		`PUT /v1/service_account/svc2/_attr/account_expire ["1970-01-01T00:00:00Z"]`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in:\n%s", want, joined)
 		}
 	}
 }

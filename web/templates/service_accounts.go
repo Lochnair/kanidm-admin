@@ -10,12 +10,19 @@ import (
 	"github.com/a-h/templ"
 )
 
-var serviceAccountTemplateFuncs = template.FuncMap{"expiry": func(v *time.Time) string {
-	if v == nil {
-		return "never"
-	}
-	return v.Format("2006-01-02 15:04 MST")
-}}
+var serviceAccountTemplateFuncs = template.FuncMap{
+	"expiry": func(v *time.Time) string {
+		if v == nil {
+			return "never"
+		}
+		return v.Format("2006-01-02 15:04 MST")
+	},
+	"groupSelected":    groupMatchesIdentifier,
+	"hasSelectedGroup": hasMatchingGroup,
+	"displayOrDash": func(v string) string {
+		return display(v, "—")
+	},
+}
 
 func ServiceAccounts(data ServiceAccountsData) templ.Component {
 	return withLayout(data.LayoutData, "sa-list", `<div class="page-header"><div class="row"><div class="col"><h1 class="page-title">Service accounts</h1></div><div class="col-auto"><a class="btn btn-primary" href="/service-accounts/new">Create service account</a></div></div></div><div class="card mt-3"><div class="card-body border-bottom"><form method="get" class="row g-2" hx-get="/service-accounts" hx-target="#service-accounts-table" hx-push-url="true"><div class="col"><input class="form-control" id="q" name="q" value="{{.Query}}" placeholder="Filter service accounts"></div><div class="col-auto"><select class="form-select" name="sort"><option value="name">Name</option><option value="displayname">Display name</option></select></div></form></div>`+serviceAccountsTableHTML+`</div>`, data)
@@ -34,7 +41,8 @@ func ServiceAccountForm(data LayoutData, _ *domain.ServiceAccount, groups []doma
 }
 func ServiceAccountDetail(data ServiceAccountData) templ.Component {
 	base := htmlComponent("sa-detail", `
-<div class="page-header"><div class="row"><div class="col"><h1 class="page-title">{{.Account.DisplayName}}</h1><div class="text-secondary">{{.Account.Name}}</div></div><div class="col-auto"><a class="btn btn-outline-danger" href="/service-accounts/{{path .Account.Name}}/delete">Delete</a></div></div></div><div class="row row-cards mt-1"><div class="col-lg-6"><div class="card"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{{.Account.ID}}</code></dd><dt>SPN</dt><dd>{{.Account.SPN}}</dd><dt>Description</dt><dd>{{.Account.Description}}</dd><dt>Groups</dt><dd>{{join .Account.Groups ", "}}</dd></dl><form method="post" action="/service-accounts/{{path .Account.Name}}/edit"><input type="hidden" name="csrf" value="{{.Session.CSRF}}"><label class="form-label required">Display name</label><input class="form-control mb-2" name="displayname" value="{{.Account.DisplayName}}" required><label class="form-label required">Managing group</label><select class="form-select mb-2" name="managed_by" required>{{range .Groups}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select><button class="btn btn-primary">Save details</button></form></div></div></div><div class="col-lg-6">`+apiTokensHTML+`</div></div>`, data)
+<div class="page-header"><div class="row"><div class="col"><h1 class="page-title">{{.Account.DisplayName}}</h1><div class="text-secondary">{{.Account.Name}}</div></div><div class="col-auto"><a class="btn btn-outline-danger" href="/service-accounts/{{path .Account.Name}}/delete">Delete</a></div></div></div>
+<div class="row row-cards mt-1"><div class="col-lg-6"><div class="card"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{{.Account.ID}}</code></dd><dt>SPN</dt><dd>{{displayOrDash .Account.SPN}}</dd><dt>Description</dt><dd>{{displayOrDash .Account.Description}}</dd><dt>Managed by</dt><dd>{{displayOrDash .Account.ManagedBy}}</dd><dt>Email</dt><dd>{{if .Account.Emails}}{{join .Account.Emails ", "}}{{else}}—{{end}}</dd><dt>Valid from</dt><dd>{{displayOrDash .Account.ValidFrom}}</dd><dt>Expires at</dt><dd>{{displayOrDash .Account.ExpireAt}}</dd><dt>Groups</dt><dd>{{if .Account.Groups}}{{join .Account.Groups ", "}}{{else}}—{{end}}</dd></dl><form method="post" action="/service-accounts/{{path .Account.Name}}/edit"><input type="hidden" name="csrf" value="{{.Session.CSRF}}"><label class="form-label required">Name</label><input class="form-control mb-2" name="name" value="{{.Account.Name}}" required pattern="[a-z0-9_.-]+"><label class="form-label required">Display name</label><input class="form-control mb-2" name="displayname" value="{{.Account.DisplayName}}" required><label class="form-label required">Managing group</label><select class="form-select mb-2" name="managed_by" required>{{if and .Account.ManagedBy (not (hasSelectedGroup .Groups .Account.ManagedBy))}}<option value="{{.Account.ManagedBy}}" selected>{{.Account.ManagedBy}}</option>{{end}}{{range .Groups}}<option value="{{.Name}}" {{if groupSelected . $.Account.ManagedBy}}selected{{end}}>{{.Name}}</option>{{end}}</select><label class="form-label">Email addresses</label><textarea class="form-control mb-1" name="emails" rows="2" placeholder="svc@example.test">{{join .Account.Emails "\n"}}</textarea><small class="form-hint mb-2">One email address per line; the first is primary. Leave blank to clear.</small><button class="btn btn-primary mt-2">Save details</button></form></div></div><div class="card mt-3"><div class="card-header"><h2 class="card-title">Account validity</h2></div><div class="card-body"><form method="post" action="/service-accounts/{{path .Account.Name}}/validity"><input type="hidden" name="csrf" value="{{.Session.CSRF}}"><label class="form-label">Valid from (RFC3339)</label><input class="form-control mb-2" name="valid_from" value="{{.Account.ValidFrom}}" placeholder="2026-01-01T00:00:00Z"><label class="form-label">Expires at (RFC3339)</label><input class="form-control mb-2" name="expire_at" value="{{.Account.ExpireAt}}" placeholder="2027-01-01T00:00:00Z"><small class="form-hint mb-2">Leave a field blank to clear it. Recent reauthentication is required.</small><div class="d-flex flex-wrap gap-2 mt-2"><button class="btn btn-primary" name="action" value="save">Save validity</button><button class="btn btn-outline-danger" name="action" value="lock">Lock immediately (epoch)</button>{{if .Account.ExpireAt}}<button class="btn btn-outline-secondary" name="action" value="clear_expire">Clear expiry</button>{{end}}{{if .Account.ValidFrom}}<button class="btn btn-outline-secondary" name="action" value="clear_valid_from">Clear valid-from</button>{{end}}</div></form></div></div></div><div class="col-lg-6">`+apiTokensHTML+`</div></div>`, data)
 	extraRow := templ.Join(
 		htmlComponent("extras-open", `<div class="row row-cards mt-1">`, nil),
 		SSHKeysCard("service_account", data.Account.Name, data.Account.SSHKeys, data.Session.CSRF),

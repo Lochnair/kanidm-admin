@@ -1,6 +1,6 @@
 # kanidm-admin
 
-kanidm-admin is a small, security-conscious web panel for routine Kanidm 1.10.3 administration. It is a server-rendered Go application using templ, HTMX, and pinned Tabler assets. The production artifact is one `CGO_ENABLED=0` native executable.
+kanidm-admin is a small, security-conscious web panel for routine Kanidm 1.12.4 administration. It is a server-rendered Go application using templ, HTMX, and pinned Tabler assets. The production artifact is one `CGO_ENABLED=0` native executable.
 
 It is not a general IAM platform, Keycloak/authentik replacement, REST explorer, local identity database, or credential-management tool.
 
@@ -10,14 +10,14 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - Exact principal/SPN and group admission gates
 - Isolated, in-memory, per-browser sessions with one operator UAT each
 - Real server status, visible people/group counts, and session context
-- People list/filter/sort, create, detail, display-name edit, and recycle-bin deletion with typed confirmation
-- Group list/filter/sort, create, detail, and member add/remove
+- People list/filter/sort, create, detail, rename/display-name/legal-name/email edit, account validity (valid-from, expiry, immediate epoch lock), and recycle-bin deletion with typed confirmation
+- Group list/filter/sort, create, detail, rename/description/email/entry-manager edit, member add/remove, and recycle-bin deletion with typed confirmation
 - CSRF and Origin protection on mutations
 - Append-only JSONL supplemental mutation audit
 - Embedded Tabler 1.4.0 and HTMX 2.0.10; no runtime CDN or Node dependency
-- OAuth2/OIDC public and confidential client administration with scopes, claims, redirects, deliberate secret reveal, and deletion
-- Service-account administration with one-time API-token generation and revocation
-- SSH public-key validation and local SHA-256 fingerprints for people and service accounts
+- OAuth2/OIDC public and confidential client administration with rename, scopes, claims, redirects, deliberate secret reveal and rotation, and deletion
+- Service-account administration with rename, email, validity, and one-time API-token generation and revocation
+- SSH public-key validation (including FIDO2 `sk-*` keys) and local SHA-256 fingerprints for people and service accounts
 - Unix extension for people, groups, and service accounts without Unix-password controls
 - Per-session five-minute recent reauthentication for sensitive actions
 - Person credential status and native Kanidm recovery-link/email intents
@@ -25,7 +25,7 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - Kanidm user-session listing and revocation
 - Recycle-bin inspection and restoration
 
-Email is displayed when Kanidm returns `mail`, but editing it is intentionally omitted. Administrator-assisted credential changes are disabled by default; native Kanidm recovery intents are the recommended recovery path. The panel does not generate service-account passwords, edit arbitrary attributes, expose raw endpoints, or manage Unix passwords.
+Administrator-assisted credential changes are disabled by default; native Kanidm recovery intents are the recommended recovery path. The panel does not generate service-account passwords, edit arbitrary attributes, expose raw endpoints, or manage Unix passwords.
 
 ## Authentication and isolation
 
@@ -36,7 +36,7 @@ Kanidm ACLs remain authoritative. Panel admission does not grant rights that Kan
 ## Requirements and build
 
 - Go 1.26.4 or compatible
-- A reachable Kanidm 1.10.3 server
+- A reachable Kanidm 1.12.4 server
 - At least one allowed principal/SPN or group
 
 ```sh
@@ -142,4 +142,4 @@ The runtime is distroless and non-root. Mount the audit directory writable and m
 18. List and revoke a disposable Kanidm user session; verify current-session revocation immediately logs the panel out.
 19. Delete and restore a disposable entry through Recycle Bin.
 
-See [architecture](docs/architecture.md), [security](docs/security.md), [credential administration](docs/credentials.md), [session administration](docs/sessions.md), [recycle-bin restoration](docs/recycle-bin.md), [OAuth2 administration](docs/oauth2.md), and [service accounts, SSH, and Unix](docs/service-accounts.md). The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.10.3.json`.
+See [architecture](docs/architecture.md), [security](docs/security.md), [credential administration](docs/credentials.md), [session administration](docs/sessions.md), [recycle-bin restoration](docs/recycle-bin.md), [OAuth2 administration](docs/oauth2.md), and [service accounts, SSH, and Unix](docs/service-accounts.md). The pinned source schema is preserved unchanged at `docs/kanidm-openapi-1.12.4.json`.
