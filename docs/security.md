@@ -6,7 +6,7 @@ The panel protects administrative operations from unauthenticated clients, non-a
 
 ## Secret handling and sessions
 
-Kanidm passwords and TOTP values are never retained. UATs, panel session IDs, pre-auth flow tokens, CSRF tokens, cookies, and Authorization headers are excluded from structured logs by design and by reusable redaction helpers. Browser cookies contain only a cryptographically random 256-bit opaque identifier and use `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when the external URL is HTTPS.
+Kanidm passwords and TOTP values are never retained. UATs, panel session IDs, pre-auth flow tokens, CSRF tokens, cookies, and Authorization headers are excluded from structured logs by design and by reusable redaction helpers. Browser cookies contain only a cryptographically random 256-bit opaque identifier and use `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`, and the `__Host-` cookie prefix when the external URL is HTTPS. Pre-authentication entries are bounded in memory (evicting expired and oldest entries at capacity) to prevent unauthenticated memory exhaustion.
 
 Authenticated sessions are held in a mutex-protected in-memory map. They include the operator identity, individual UAT, creation/last-activity/absolute-expiry times, and an independent CSRF token. Defaults are a 30-minute idle timeout, 8-hour absolute timeout, and 5-minute pre-auth timeout. Cleanup is periodic and logout deletes only the calling browser's session.
 
@@ -24,9 +24,9 @@ Authentication alone is insufficient. At least one exact allowed principal/SPN o
 
 ## Browser protections
 
-All non-safe requests require an exact Origin match. Authenticated mutations also require the random session CSRF value as a form field. HTMX is used only for safe server-side list filtering. Security headers set a self-only CSP with `frame-ancestors 'none'`, `nosniff`, no-referrer, and a restrictive Permissions Policy. Templates escape Kanidm and operator-controlled values; no Kanidm value is treated as trusted HTML.
+All non-safe requests require an exact Origin match. Authenticated mutations also require the random session CSRF value compared in constant time as a form field. HTMX is used only for safe server-side list filtering. Security headers set a self-only CSP with `frame-ancestors 'none'`, `nosniff`, `same-origin` Referrer Policy, a restrictive Permissions Policy, and `Strict-Transport-Security` when served over HTTPS. Templates escape Kanidm and operator-controlled values (including URL path segments); no Kanidm value is treated as trusted HTML.
 
-Login endpoints have an in-memory five-minute limiter keyed by direct/trusted-forwarded IP plus username and return generic failures. It supplements rather than replaces Kanidm's authentication controls.
+Login and reauthentication endpoints enforce in-memory five-minute rate limiters keyed both by direct/trusted-forwarded IP and by IP plus principal (with oldest-entry eviction at capacity rather than global lockout), returning generic failures. They supplement rather than replace Kanidm's authentication controls.
 
 ## Reverse proxies and TLS
 
@@ -46,7 +46,7 @@ User-session revocation uses the exact UUID and DELETE method validated from the
 
 Attested passkey mutation, deprecated security-key enrollment, service-account generated passwords, Unix passwords, and OAuth2 compatibility downgrades are unsupported. Deprecated security keys and attested passkeys are read-only when returned. Operators whose accounts offer only unsupported login methods cannot sign in.
 
-Delete-person behavior was validated against Kanidm 1.10.3's client and recycle lifecycle test: the REST delete moves the entry to Kanidm's recycle bin. Restoration is available, but restored references and privileges follow Kanidm behavior. Email changes, generic attributes, group policy objects, and disable operations remain omitted.
+Delete-person and delete-group behavior was validated against Kanidm 1.12.4: REST delete moves the entry to Kanidm's recycle bin and requires typed confirmation and recent per-session reauthentication. Restoration is available, but restored references and privileges follow Kanidm behavior. Generic attributes and group policy objects remain omitted.
 
 IAM tools assembled without careful schema and security-boundary review can silently grant broad privilege, leak bearer tokens, or invent destructive semantics. This project reduces that risk with a pinned schema, explicit client methods, domain conversion, fail-closed admission/audit behavior, and regression tests. It cannot replace Kanidm's authentication correctness, ACLs, server audit, data integrity, TLS configuration, backup strategy, or operational hardening.
 

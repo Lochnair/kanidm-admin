@@ -11,6 +11,7 @@ import (
 
 const CookieName = "kanidm_admin_session"
 const PreAuthCookieName = "kanidm_admin_preauth"
+const defaultMaxPreAuth = 2048
 
 type Session struct {
 	ID, Token, UserUUID, Principal, DisplayName, CSRF string
@@ -28,12 +29,13 @@ type Store struct {
 	sessions                   map[string]Session
 	preauth                    map[string]PreAuth
 	idle, absolute, preauthTTL time.Duration
+	maxPreAuth                 int
 	now                        func() time.Time
 	onDelete                   func(Session)
 }
 
 func New(idle, absolute, preauthTTL time.Duration) *Store {
-	return &Store{sessions: map[string]Session{}, preauth: map[string]PreAuth{}, idle: idle, absolute: absolute, preauthTTL: preauthTTL, now: time.Now}
+	return &Store{sessions: map[string]Session{}, preauth: map[string]PreAuth{}, idle: idle, absolute: absolute, preauthTTL: preauthTTL, maxPreAuth: defaultMaxPreAuth, now: time.Now}
 }
 func random() (string, error) {
 	value := make([]byte, 32)
@@ -127,6 +129,27 @@ func (s *Store) NewPreAuth(flow auth.Flow) (PreAuth, error) {
 	now := s.now()
 	item := PreAuth{ID: id, CSRF: csrf, Flow: flow, CreatedAt: now, ExpiresAt: now.Add(s.preauthTTL)}
 	s.mu.Lock()
+	if s.maxPreAuth > 0 && len(s.preauth) >= s.maxPreAuth {
+		for existingID, existing := range s.preauth {
+			if now.After(existing.ExpiresAt) {
+				delete(s.preauth, existingID)
+			}
+		}
+		for len(s.preauth) >= s.maxPreAuth {
+			var oldestID string
+			var oldestTime time.Time
+			for existingID, existing := range s.preauth {
+				if oldestID == "" || existing.CreatedAt.Before(oldestTime) {
+					oldestID = existingID
+					oldestTime = existing.CreatedAt
+				}
+			}
+			if oldestID == "" {
+				break
+			}
+			delete(s.preauth, oldestID)
+		}
+	}
 	s.preauth[id] = item
 	s.mu.Unlock()
 	return item, nil

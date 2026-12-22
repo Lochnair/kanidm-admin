@@ -17,7 +17,7 @@ func safeReturn(value string) string {
 	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\r\n") {
 		return "/"
 	}
-	for _, prefix := range []string{"/oauth2", "/service-accounts", "/people", "/credential-updates", "/recycle-bin"} {
+	for _, prefix := range []string{"/oauth2", "/service-accounts", "/people", "/groups", "/credential-updates", "/recycle-bin"} {
 		if value == prefix || strings.HasPrefix(value, prefix+"/") {
 			return value
 		}
@@ -45,6 +45,15 @@ func (a *App) reauthenticate(w http.ResponseWriter, r *http.Request) {
 	password, totp := r.FormValue("password"), strings.TrimSpace(r.FormValue("totp"))
 	r.Form.Set("password", "")
 	r.Form.Set("totp", "")
+	ip := a.clientIP(r)
+	if !a.ipLimiter.Allow(ip) || !a.limiter.Allow(ip+"|reauth|"+strings.ToLower(item.Principal)) {
+		password, totp = "", ""
+		a.logger.Warn("reauthentication rate limited", "request_id", rid(r), "remote_ip", ip, "operator_uuid", item.UserUUID, "operator_spn", item.Principal)
+		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
+		data.Error = "Too many reauthentication attempts. Try again later."
+		a.render(w, r, http.StatusTooManyRequests, templates.Reauth(data))
+		return
+	}
 	if password == "" {
 		data := templates.ReauthData{LayoutData: a.layout(r, "Confirm your identity", ""), ReturnTo: returnTo}
 		data.Error = "Password is required."

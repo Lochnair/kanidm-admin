@@ -3,6 +3,7 @@ package httpapp
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -34,21 +35,22 @@ const sessionKey contextKey = "session"
 const requestIDKey contextKey = "request_id"
 
 type App struct {
-	cfg      config.Config
-	client   *kanidm.Client
-	auth     *auth.Service
-	sessions *session.Store
-	audit    *audit.Recorder
-	logger   *slog.Logger
-	version  string
-	limiter  *loginLimiter
-	trusted  []*net.IPNet
-	flows    *credentialupdate.Store
-	handler  http.Handler
+	cfg       config.Config
+	client    *kanidm.Client
+	auth      *auth.Service
+	sessions  *session.Store
+	audit     *audit.Recorder
+	logger    *slog.Logger
+	version   string
+	limiter   *loginLimiter
+	ipLimiter *loginLimiter
+	trusted   []*net.IPNet
+	flows     *credentialupdate.Store
+	handler   http.Handler
 }
 
 func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, recorder *audit.Recorder, logger *slog.Logger, version string) (*App, error) {
-	a := &App{cfg: cfg, client: client, auth: auth.New(client), sessions: sessions, audit: recorder, logger: logger, version: version, limiter: newLoginLimiter(), flows: credentialupdate.NewStore(10*time.Minute, 30*time.Minute)}
+	a := &App{cfg: cfg, client: client, auth: auth.New(client), sessions: sessions, audit: recorder, logger: logger, version: version, limiter: newLoginLimiter(10), ipLimiter: newLoginLimiter(30), flows: credentialupdate.NewStore(10*time.Minute, 30*time.Minute)}
 	sessions.SetDeleteHook(func(item session.Session) { go a.cancelFlowsForSession(item.ID) })
 	for _, raw := range cfg.TrustedProxyCIDRs {
 		_, network, _ := net.ParseCIDR(raw)
@@ -180,6 +182,9 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), publickey-credentials-create=(self)")
+		if a.cfg.SecureCookie() {
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -248,8 +253,18 @@ func (a *App) bodyLimit(next http.Handler) http.Handler {
 	})
 }
 
+func (a *App) cookieName(base string) string {
+	if a.cfg.SecureCookie() {
+		return "__Host-" + base
+	}
+	return base
+}
+func csrfValid(got, want string) bool {
+	return got != "" && want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
 func (a *App) sessionFrom(r *http.Request) (session.Session, bool) {
-	c, err := r.Cookie(session.CookieName)
+	c, err := r.Cookie(a.cookieName(session.CookieName))
 	if err != nil {
 		return session.Session{}, false
 	}
@@ -264,7 +279,7 @@ func (a *App) requireSession(next http.Handler) http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if err := r.ParseForm(); err != nil || r.Form.Get("csrf") == "" || r.Form.Get("csrf") != item.CSRF {
+			if err := r.ParseForm(); err != nil || !csrfValid(r.Form.Get("csrf"), item.CSRF) {
 				a.errorText(w, http.StatusForbidden, "CSRF validation failed")
 				return
 			}
@@ -276,7 +291,7 @@ func current(r *http.Request) session.Session { return r.Context().Value(session
 func rid(r *http.Request) string              { value, _ := r.Context().Value(requestIDKey).(string); return value }
 
 func (a *App) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie(), SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: a.cookieName(name), Value: value, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie(), SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 func (a *App) clearCookie(w http.ResponseWriter, name string) { a.setCookie(w, name, "", -1) }
 func (a *App) render(w http.ResponseWriter, r *http.Request, status int, component templ.Component) {
@@ -346,7 +361,8 @@ func (a *App) loginStart(w http.ResponseWriter, r *http.Request) {
 		a.loginFailure(w, r, "Enter a username.")
 		return
 	}
-	if !a.limiter.Allow(a.clientIP(r) + "|" + strings.ToLower(username)) {
+	ip := a.clientIP(r)
+	if !a.ipLimiter.Allow(ip) || !a.limiter.Allow(ip+"|"+strings.ToLower(username)) {
 		a.loginFailure(w, r, "Authentication could not be completed. Try again later.")
 		return
 	}
@@ -444,7 +460,7 @@ func (a *App) loginCredential(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 func (a *App) preAuth(r *http.Request) (session.PreAuth, bool) {
-	c, err := r.Cookie(session.PreAuthCookieName)
+	c, err := r.Cookie(a.cookieName(session.PreAuthCookieName))
 	if err != nil {
 		return session.PreAuth{}, false
 	}
@@ -452,7 +468,7 @@ func (a *App) preAuth(r *http.Request) (session.PreAuth, bool) {
 }
 func (a *App) validPreAuthCSRF(r *http.Request) (session.PreAuth, bool) {
 	pre, ok := a.preAuth(r)
-	if !ok || r.FormValue("csrf") == "" || r.FormValue("csrf") != pre.CSRF {
+	if !ok || !csrfValid(r.FormValue("csrf"), pre.CSRF) {
 		return session.PreAuth{}, false
 	}
 	return pre, true
@@ -779,8 +795,11 @@ func (a *App) personDeletePage(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, http.StatusOK, templates.DeletePerson(data))
 }
 func (a *App) personDelete(w http.ResponseWriter, r *http.Request) {
-	item := current(r)
 	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/people/"+url.PathEscape(id)+"/delete") {
+		return
+	}
+	item := current(r)
 	if r.FormValue("confirmation") != id {
 		person, _ := a.loadPerson(r)
 		if person == nil {
@@ -1129,25 +1148,40 @@ func (a *App) isTrustedProxy(r *http.Request) bool {
 type loginLimiter struct {
 	mu      sync.Mutex
 	entries map[string]limitEntry
+	limit   int
+	maxSize int
 }
 type limitEntry struct {
 	start time.Time
 	count int
 }
 
-func newLoginLimiter() *loginLimiter { return &loginLimiter{entries: map[string]limitEntry{}} }
+func newLoginLimiter(limit int) *loginLimiter {
+	return &loginLimiter{entries: map[string]limitEntry{}, limit: limit, maxSize: 10000}
+}
 func (l *loginLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if len(l.entries) >= 10000 {
+	if _, exists := l.entries[key]; !exists && len(l.entries) >= l.maxSize {
 		for candidate, value := range l.entries {
 			if now.Sub(value.start) > 5*time.Minute {
 				delete(l.entries, candidate)
 			}
 		}
-		if _, exists := l.entries[key]; !exists && len(l.entries) >= 10000 {
-			return false
+		for len(l.entries) >= l.maxSize {
+			var oldestKey string
+			var oldestStart time.Time
+			for candidate, value := range l.entries {
+				if oldestKey == "" || value.start.Before(oldestStart) {
+					oldestKey = candidate
+					oldestStart = value.start
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(l.entries, oldestKey)
 		}
 	}
 	entry := l.entries[key]
@@ -1156,5 +1190,5 @@ func (l *loginLimiter) Allow(key string) bool {
 	}
 	entry.count++
 	l.entries[key] = entry
-	return entry.count <= 10
+	return entry.count <= l.limit
 }

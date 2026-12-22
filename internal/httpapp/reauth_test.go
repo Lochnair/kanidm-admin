@@ -195,3 +195,46 @@ func TestFreshInteractiveLoginCountsAsRecentAuth(t *testing.T) {
 		t.Fatal("fresh interactive login did not satisfy recent authentication window")
 	}
 }
+
+func TestSafeReturnAllowsGroupsAndBlocksExternalRedirects(t *testing.T) {
+	if got := safeReturn("/groups/devs/delete"); got != "/groups/devs/delete" {
+		t.Fatalf("safeReturn rejected group delete path: %q", got)
+	}
+	for _, bad := range []string{"//evil.test/people", "https://evil.test", "/unknown/path", "/people\r\nSet-Cookie: x"} {
+		if got := safeReturn(bad); got != "/" {
+			t.Fatalf("safeReturn accepted %q -> %q", bad, got)
+		}
+	}
+}
+
+func TestReauthIsRateLimited(t *testing.T) {
+	ks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, `"invalidcredentials"`)
+	}))
+	defer ks.Close()
+
+	p := newPanel(t, ks.URL, audit.New("", true))
+	defer p.server.Close()
+	client := browser(t)
+	item, _ := attachSession(t, p, client, "alice", "alice-uat")
+
+	for i := 0; i < 10; i++ {
+		resp, _ := postAndRead(t, client, p.server.URL+"/reauth", p.cfg.Origin(), url.Values{
+			"csrf":     {item.CSRF},
+			"return":   {"/people/alice/credentials"},
+			"password": {"wrong"},
+		})
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status %d, want 401", i+1, resp.StatusCode)
+		}
+	}
+	resp, body := postAndRead(t, client, p.server.URL+"/reauth", p.cfg.Origin(), url.Values{
+		"csrf":     {item.CSRF},
+		"return":   {"/people/alice/credentials"},
+		"password": {"wrong"},
+	})
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, "Too many reauthentication attempts") {
+		t.Fatalf("11th attempt: status %d, body %q", resp.StatusCode, body)
+	}
+}

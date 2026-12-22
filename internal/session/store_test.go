@@ -3,6 +3,8 @@ package session
 import (
 	"testing"
 	"time"
+
+	"github.com/Lochnair/kanidm-admin/v2/internal/auth"
 )
 
 func TestIsolationExpiryAndDeletion(t *testing.T) {
@@ -52,4 +54,38 @@ func TestDeleteHookIsScopedToDeletedAndExpiredSessions(t *testing.T) {
 	if len(deleted) != 2 || deleted[1] != "bob" {
 		t.Fatalf("unexpected expiry hooks: %#v", deleted)
 	}
+}
+
+func TestPreAuthStoreIsBoundedAndEvictsOldest(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := New(time.Minute, time.Hour, 5*time.Minute)
+	s.maxPreAuth = 3
+	s.now = func() time.Time { return now }
+
+	first, err := s.NewPreAuth(authFlowForTest("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	second, _ := s.NewPreAuth(authFlowForTest("second"))
+	now = now.Add(time.Second)
+	third, _ := s.NewPreAuth(authFlowForTest("third"))
+	now = now.Add(time.Second)
+	fourth, _ := s.NewPreAuth(authFlowForTest("fourth"))
+
+	if len(s.preauth) != 3 {
+		t.Fatalf("preauth map exceeded cap: %d", len(s.preauth))
+	}
+	if _, ok := s.GetPreAuth(first.ID); ok {
+		t.Fatal("oldest preauth entry was not evicted")
+	}
+	for _, id := range []string{second.ID, third.ID, fourth.ID} {
+		if _, ok := s.GetPreAuth(id); !ok {
+			t.Fatalf("newer preauth entry %s was unexpectedly evicted", id)
+		}
+	}
+}
+
+func authFlowForTest(username string) auth.Flow {
+	return auth.Flow{Username: username}
 }

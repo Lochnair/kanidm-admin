@@ -493,14 +493,53 @@ func TestDeleteConfirmationBlocksRequest(t *testing.T) {
 	}
 }
 
-func TestSecureCookieForHTTPSExternalURL(t *testing.T) {
+func TestPersonDeleteRequiresRecentAuth(t *testing.T) {
+	ks, state := fakeKanidm(t)
+	defer ks.Close()
+	p := newPanel(t, ks.URL, audit.New("", true))
+	defer p.server.Close()
+	client := browser(t)
+	item, _ := attachSession(t, p, client, "alice", "uat-alice")
+	resp := postForm(t, client, p.server.URL+"/people/alice/delete", p.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "confirmation": {"alice"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/reauth?return=%2Fpeople%2Falice%2Fdelete" {
+		t.Fatalf("expected reauth redirect, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.mutations) != 0 {
+		t.Fatalf("delete reached Kanidm without recent auth: %#v", state.mutations)
+	}
+}
+
+func TestSecureCookieAndHSTSForHTTPSExternalURL(t *testing.T) {
 	cfg := config.Config{ExternalURL: "https://panel.example.test"}
 	app := &App{cfg: cfg}
 	rec := httptest.NewRecorder()
 	app.setCookie(rec, session.CookieName, "opaque", 60)
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+	if len(cookies) != 1 || cookies[0].Name != "__Host-"+session.CookieName || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("unexpected HTTPS cookie: %#v", cookies)
+	}
+
+	hdrRec := httptest.NewRecorder()
+	app.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(hdrRec, httptest.NewRequest(http.MethodGet, "https://panel.example.test/", nil))
+	if got := hdrRec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=") {
+		t.Fatalf("missing HSTS header on HTTPS app: %q", got)
+	}
+}
+
+func TestLoginLimiterEvictsOldestInsteadOfGlobalLockout(t *testing.T) {
+	l := newLoginLimiter(2)
+	l.maxSize = 3
+	if !l.Allow("attacker-1") || !l.Allow("attacker-2") || !l.Allow("attacker-3") {
+		t.Fatal("initial limiter calls failed")
+	}
+	if !l.Allow("legit-admin") {
+		t.Fatal("limiter globally locked out new key at capacity")
+	}
+	if !l.Allow("legit-admin") || l.Allow("legit-admin") {
+		t.Fatal("per-key limit not enforced")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/Lochnair/kanidm-admin/v2/internal/auth"
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+	"net/url"
 	"strings"
 )
 
@@ -151,7 +152,7 @@ templ PeopleTable(people []domain.Person) {
 				<thead><tr><th>Name</th><th>Display name</th><th>Email</th><th>UUID</th></tr></thead>
 				<tbody>
 					for _, person := range people {
-						<tr><td><a href={ templ.SafeURL("/people/" + person.Name) }>{ person.Name }</a></td><td>{ person.DisplayName }</td><td>{ person.PrimaryEmail }</td><td><code>{ person.ID }</code></td></tr>
+						<tr><td><a href={ templ.SafeURL("/people/" + url.PathEscape(person.Name)) }>{ person.Name }</a></td><td>{ person.DisplayName }</td><td>{ person.PrimaryEmail }</td><td><code>{ person.ID }</code></td></tr>
 					}
 				</tbody>
 			</table>
@@ -181,7 +182,7 @@ templ PersonForm(data LayoutData, person *domain.Person) {
 
 templ PersonDetail(data PersonData) {
 	@Layout(data.LayoutData) {
-		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Person.DisplayName }</h1><div class="text-secondary">{ data.Person.Name }</div></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/credentials") }>Credentials</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/sessions") }>Sessions</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + data.Person.Name + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }>Delete</a></div></div></div>
+		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Person.DisplayName }</h1><div class="text-secondary">{ data.Person.Name }</div></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/credentials") }>Credentials</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/sessions") }>Sessions</a> <a class="btn btn-outline-primary" href={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/delete") }>Delete</a></div></div></div>
 		<div class="row row-cards mt-1">
 			<div class="col-lg-7">
 				<div class="card">
@@ -235,7 +236,7 @@ templ PersonDetail(data PersonData) {
 				<div class="card">
 					<div class="card-header"><h2 class="card-title">Account validity</h2></div>
 					<div class="card-body">
-						<form method="post" action={ templ.SafeURL("/people/" + data.Person.Name + "/validity") }>
+						<form method="post" action={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/validity") }>
 							<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
 							<div class="mb-2"><label class="form-label" for="valid_from">Valid from (RFC3339)</label><input class="form-control" id="valid_from" name="valid_from" value={ data.Person.ValidFrom } placeholder="2026-01-01T00:00:00Z"/></div>
 							<div class="mb-2"><label class="form-label" for="expire_at">Expires at (RFC3339)</label><input class="form-control" id="expire_at" name="expire_at" value={ data.Person.ExpireAt } placeholder="2027-01-01T00:00:00Z"/></div>
@@ -264,7 +265,7 @@ templ PersonDetail(data PersonData) {
 
 templ DeletePerson(data PersonData) {
 	@Layout(data.LayoutData) {
-		<div class="content-narrow"><div class="card border-danger"><div class="card-header"><h1 class="card-title text-danger">Delete { data.Person.Name }</h1></div><div class="card-body"><div class="alert alert-warning">Deletion moves this entry to Kanidm's recycle bin, where an authorized operator may restore it.</div><p>Type <strong>{ data.Person.Name }</strong> to confirm.</p><form method="post" action={ templ.SafeURL("/people/" + data.Person.Name + "/delete") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><div class="mb-3"><input class="form-control" name="confirmation" required autocomplete="off"/></div><button class="btn btn-danger">Delete person</button> <a class="btn btn-link" href={ templ.SafeURL("/people/" + data.Person.Name) }>Cancel</a></form></div></div></div>
+		<div class="content-narrow"><div class="card border-danger"><div class="card-header"><h1 class="card-title text-danger">Delete { data.Person.Name }</h1></div><div class="card-body"><div class="alert alert-warning">Deletion moves this entry to Kanidm's recycle bin, where an authorized operator may restore it. Recent reauthentication is required.</div><p>Type <strong>{ data.Person.Name }</strong> to confirm.</p><form method="post" action={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name) + "/delete") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><div class="mb-3"><input class="form-control" name="confirmation" required autocomplete="off"/></div><button class="btn btn-danger">Delete person</button> <a class="btn btn-link" href={ templ.SafeURL("/people/" + url.PathEscape(data.Person.Name)) }>Cancel</a></form></div></div></div>
 	}
 }
 
@@ -285,7 +286,7 @@ templ GroupsTable(groups []domain.Group) {
 				<thead><tr><th>Name</th><th>Display name</th><th>Description</th><th>Members</th></tr></thead>
 				<tbody>
 					for _, group := range groups {
-						<tr><td><a href={ templ.SafeURL("/groups/" + group.Name) }>{ group.Name }</a></td><td>{ group.DisplayName }</td><td>{ group.Description }</td><td>{ memberCount(group.Members) }</td></tr>
+						<tr><td><a href={ templ.SafeURL("/groups/" + url.PathEscape(group.Name)) }>{ group.Name }</a></td><td>{ group.DisplayName }</td><td>{ group.Description }</td><td>{ memberCount(group.Members) }</td></tr>
 					}
 				</tbody>
 			</table>
@@ -305,7 +306,7 @@ templ GroupEditForm(data GroupData) {
 			<div class="page-header"><h1 class="page-title">Edit { data.Group.Name }</h1></div>
 			<div class="card mt-3">
 				<div class="card-body">
-					<form method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/edit") }>
+					<form method="post" action={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name) + "/edit") }>
 						<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
 						<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+" value={ data.Group.Name }/></div>
 						<div class="mb-3"><label class="form-label" for="description">Description</label><input class="form-control" id="description" name="description" value={ data.Group.Description }/><small class="form-hint">Leave blank to clear.</small></div>
@@ -322,7 +323,7 @@ templ GroupEditForm(data GroupData) {
 								}
 							</select>
 						</div>
-						<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL("/groups/" + data.Group.Name) }>Cancel</a>
+						<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name)) }>Cancel</a>
 					</form>
 				</div>
 			</div>
@@ -332,7 +333,7 @@ templ GroupEditForm(data GroupData) {
 
 templ GroupDetail(data GroupData) {
 	@Layout(data.LayoutData) {
-		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Group.Name }</h1></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/groups/" + data.Group.Name + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/groups/" + data.Group.Name + "/delete") }>Delete</a></div></div></div>
+		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Group.Name }</h1></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name) + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name) + "/delete") }>Delete</a></div></div></div>
 		<div class="row row-cards mt-1">
 			<div class="col-lg-7">
 				<div class="card">
@@ -342,7 +343,7 @@ templ GroupDetail(data GroupData) {
 					} else {
 						<div class="list-group list-group-flush">
 							for _, member := range data.Group.Members {
-								<div class="list-group-item d-flex align-items-center"><span>{ member }</span><form class="ms-auto" method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/remove") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><input type="hidden" name="member" value={ member }/><button class="btn btn-sm btn-outline-danger">Remove</button></form></div>
+								<div class="list-group-item d-flex align-items-center"><span>{ member }</span><form class="ms-auto" method="post" action={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name) + "/members/remove") }><input type="hidden" name="csrf" value={ data.Session.CSRF }/><input type="hidden" name="member" value={ member }/><button class="btn btn-sm btn-outline-danger">Remove</button></form></div>
 							}
 						</div>
 					}
@@ -352,7 +353,7 @@ templ GroupDetail(data GroupData) {
 				<div class="card">
 					<div class="card-header"><h2 class="card-title">Add member</h2></div>
 					<div class="card-body">
-						<form method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/members/add") }>
+						<form method="post" action={ templ.SafeURL("/groups/" + url.PathEscape(data.Group.Name) + "/members/add") }>
 							<input type="hidden" name="csrf" value={ data.Session.CSRF }/><label class="form-label required" for="member">Existing person or service account identifier</label><input class="form-control mb-3" list="member-candidates" id="member" name="member" required/>
 							<datalist id="member-candidates">
 								for _, candidate := range data.Candidates {
@@ -404,11 +405,11 @@ func personFormAction(person *domain.Person) string {
 	if person == nil {
 		return "/people"
 	}
-	return "/people/" + person.Name + "/edit"
+	return "/people/" + url.PathEscape(person.Name) + "/edit"
 }
 func personCancel(person *domain.Person) string {
 	if person == nil {
 		return "/people"
 	}
-	return "/people/" + person.Name
+	return "/people/" + url.PathEscape(person.Name)
 }
