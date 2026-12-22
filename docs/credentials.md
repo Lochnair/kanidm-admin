@@ -30,4 +30,4 @@ WebAuthn requires a secure context: HTTPS, except browser-recognized localhost d
 
 Localhost can enroll only when the RP ID is also compatible with localhost; it cannot relay registration for a remote Kanidm RP ID. When incompatible, use a native recovery link. Passkey removal remains available. Attested-passkey and deprecated security-key mutation are unsupported; Unix passwords and SSH changes through credential sessions are also intentionally absent.
 
-Kanidm 1.10.3's non-transactional credential-status response exposes passkey labels but not each passkey UUID. The panel does not invent UUIDs; exact passkey UUIDs appear when Kanidm returns them in an assisted transaction status.
+Kanidm 1.12.4's non-transactional credential-status response exposes passkey labels but not each passkey UUID. The panel does not invent UUIDs; exact passkey UUIDs appear when Kanidm returns them in an assisted transaction status.

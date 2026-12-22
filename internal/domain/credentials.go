@@ -175,6 +175,7 @@ type CUStatus struct {
 	MFARegState           CURegState        `json:"mfaregstate"`
 	CanCommit             bool              `json:"can_commit"`
 	Warnings              []CURegWarning    `json:"warnings"`
+	Dirty                 bool              `json:"dirty"`
 	Primary               *CredentialDetail `json:"primary"`
 	PrimaryState          CUCredState       `json:"primary_state"`
 	Passkeys              []PasskeyDetail   `json:"passkeys"`
@@ -224,6 +225,7 @@ type RegisterPublicKeyCredential struct {
 type PasswordFeedback struct {
 	Kind    string
 	Minimum uint32
+	Maximum uint32
 }
 
 func (f *PasswordFeedback) UnmarshalJSON(data []byte) error {
@@ -235,17 +237,24 @@ func (f *PasswordFeedback) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &tagged); err != nil || len(tagged) != 1 {
 		return errors.New("invalid password feedback")
 	}
-	minimum, ok := tagged["tooshort"]
-	if !ok {
-		return errors.New("invalid password feedback")
+	if minimum, ok := tagged["tooshort"]; ok {
+		f.Kind = "tooshort"
+		f.Minimum = minimum
+		return nil
 	}
-	f.Kind = "tooshort"
-	f.Minimum = minimum
-	return nil
+	if maximum, ok := tagged["toolong"]; ok {
+		f.Kind = "toolong"
+		f.Maximum = maximum
+		return nil
+	}
+	return errors.New("invalid password feedback")
 }
 func (f PasswordFeedback) Friendly() string {
 	if f.Kind == "tooshort" {
 		return fmt.Sprintf("Use at least %d characters.", f.Minimum)
+	}
+	if f.Kind == "toolong" {
+		return fmt.Sprintf("Use at most %d characters.", f.Maximum)
 	}
 	messages := map[string]string{
 		"badlisted": "This password is on a block list.", "dontreusepasswords": "Do not reuse a previous password.",

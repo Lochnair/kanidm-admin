@@ -7,7 +7,7 @@ sequenceDiagram
     participant B as Browser
     participant P as kanidm-admin
     participant S as In-memory sessions
-    participant K as Kanidm 1.10.3
+    participant K as Kanidm 1.12.4
     B->>P: Opaque panel cookie + form/HTMX request
     P->>S: Resolve this browser's session
     S-->>P: This operator's UAT + identity + CSRF

@@ -25,6 +25,13 @@ func TestCredentialProtocolRepresentations(t *testing.T) {
 	if uri != "otpauth://totp/Example%20ID:Alice%20Example?secret=AEBAG&issuer=Example%20ID&algorithm=SHA256&digits=6&period=30" {
 		t.Fatalf("unexpected URI %s", uri)
 	}
+	var feedback []PasswordFeedback
+	if err := json.Unmarshal([]byte(`[{"tooshort":10},{"toolong":128},"badlisted"]`), &feedback); err != nil {
+		t.Fatal(err)
+	}
+	if len(feedback) != 3 || feedback[0].Friendly() != "Use at least 10 characters." || feedback[1].Friendly() != "Use at most 128 characters." || feedback[2].Friendly() != "This password is on a block list." {
+		t.Fatalf("unexpected feedback: %#v", feedback)
+	}
 }
 
 func TestWebAuthnOriginCompatibility(t *testing.T) {

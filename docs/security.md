@@ -52,4 +52,4 @@ IAM tools assembled without careful schema and security-boundary review can sile
 
 SSH input is limited to supported one-line OpenSSH public keys. Private-key headers, bad base64, algorithm/blob mismatches, control characters, and invalid tags are rejected; fingerprints are calculated locally and only tags/fingerprints are audited.
 
-Kanidm 1.10.3 exposes no dedicated Unix-extension removal operation, so removal is absent. Device-flow mutation remains behind Kanidm's `dev-oauth2-device-flow` feature; returned state is displayed but no toggle is offered. Compact API tokens, PKCE disabling, and legacy JWT crypto are intentionally unavailable.
+Kanidm 1.12.4 exposes no dedicated Unix-extension removal operation, so removal is absent. Device-flow mutation remains behind Kanidm's `dev-oauth2-device-flow` feature; returned state is displayed but no toggle is offered. Compact API tokens, PKCE disabling, and legacy JWT crypto are intentionally unavailable.

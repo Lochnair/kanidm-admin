@@ -8,8 +8,8 @@ import (
 )
 
 func (c *Client) ListRecycleBin(ctx context.Context, uat string) ([]domain.RecycledEntry, error) {
-	// Kanidm 1.10.3's generated OpenAPI incorrectly declares POST. The tagged
-	// runtime router, Rust client, and server lifecycle test all use GET.
+	// Kanidm's generated OpenAPI declares POST for /v1/recycle_bin, while the
+	// runtime router, Rust client, and server lifecycle tests all use GET.
 	var entries []domain.Entry
 	_, err := c.do(ctx, http.MethodGet, "/v1/recycle_bin", uat, nil, &entries)
 	out := make([]domain.RecycledEntry, len(entries))
@@ -28,6 +28,6 @@ func (c *Client) GetRecycleBinEntry(ctx context.Context, uat, id string) (*domai
 	return &out, nil
 }
 func (c *Client) ReviveRecycleBinEntry(ctx context.Context, uat, id string) error {
-	_, err := c.do(ctx, http.MethodPost, "/v1/recycle_bin/"+escape(id)+"/_revive", uat, struct{}{}, nil)
+	_, err := c.do(ctx, http.MethodPost, "/v1/recycle_bin/"+escape(id)+"/_revive", uat, nil, nil)
 	return err
 }
