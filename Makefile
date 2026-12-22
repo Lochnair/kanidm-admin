@@ -1,15 +1,14 @@
 GO ?= go
-TEMPL_VERSION := v0.3.1020
 VERSION ?= dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: generate fmt vet test build run clean cross-build
 
 generate:
-	$(GO) run github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION) generate
+	$(GO) tool templ generate
 
 fmt:
-	$(GO) run github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION) fmt web
+	$(GO) tool templ fmt web
 	$(GO) fmt ./...
 
 vet: generate
