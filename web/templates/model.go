@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
@@ -47,6 +48,7 @@ type GroupData struct {
 	LayoutData
 	Group      domain.Group
 	Candidates []domain.Person
+	Groups     []domain.Group
 	Unix       domain.UnixGroupAttributes
 }
 
@@ -99,4 +101,21 @@ func sortedAttrKeys(attrs map[string][]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+func groupMatchesIdentifier(group domain.Group, identifier string) bool {
+	if identifier == "" {
+		return false
+	}
+	if identifier == group.Name || (group.ID != "" && identifier == group.ID) {
+		return true
+	}
+	return group.Name != "" && strings.HasPrefix(identifier, group.Name+"@")
+}
+func hasMatchingGroup(groups []domain.Group, identifier string) bool {
+	for _, group := range groups {
+		if groupMatchesIdentifier(group, identifier) {
+			return true
+		}
+	}
+	return false
 }

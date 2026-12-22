@@ -167,10 +167,10 @@ templ PersonForm(data LayoutData, person *domain.Person) {
 				<div class="card-body">
 					<form method="post" action={ templ.SafeURL(personFormAction(person)) }>
 						<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
-						if person == nil {
-							<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+"/></div>
-						}
+						<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+" value={ personName(person) }/></div>
 						<div class="mb-3"><label class="form-label required" for="displayname">Display name</label><input class="form-control" id="displayname" name="displayname" required value={ personDisplay(person) }/></div>
+						<div class="mb-3"><label class="form-label" for="legalname">Legal name</label><input class="form-control" id="legalname" name="legalname" value={ personLegalName(person) }/><small class="form-hint">Optional. Leave blank to clear.</small></div>
+						<div class="mb-3"><label class="form-label" for="emails">Email addresses</label><textarea class="form-control" id="emails" name="emails" rows="3" placeholder="alice@example.test">{ personEmailsText(person) }</textarea><small class="form-hint">One email address per line. The first address is the primary email. Leave blank to clear.</small></div>
 						<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL(personCancel(person)) }>Cancel</a>
 					</form>
 				</div>
@@ -192,12 +192,31 @@ templ PersonDetail(data PersonData) {
 							<dd class="col-sm-8">{ data.Person.Name }</dd>
 							<dt class="col-sm-4">Display name</dt>
 							<dd class="col-sm-8">{ data.Person.DisplayName }</dd>
+							<dt class="col-sm-4">Legal name</dt>
+							<dd class="col-sm-8">{ display(data.Person.LegalName, "—") }</dd>
 							<dt class="col-sm-4">UUID</dt>
 							<dd class="col-sm-8"><code>{ data.Person.ID }</code></dd>
 							<dt class="col-sm-4">SPN</dt>
 							<dd class="col-sm-8">{ display(data.Person.SPN, "—") }</dd>
 							<dt class="col-sm-4">Email</dt>
-							<dd class="col-sm-8">{ display(data.Person.PrimaryEmail, "—") }</dd>
+							<dd class="col-sm-8">
+								if len(data.Person.Emails) == 0 {
+									<span>—</span>
+								} else {
+									for i, email := range data.Person.Emails {
+										<div>
+											{ email }
+											if i == 0 && len(data.Person.Emails) > 1 {
+												<span class="badge bg-blue-lt ms-1">primary</span>
+											}
+										</div>
+									}
+								}
+							</dd>
+							<dt class="col-sm-4">Valid from</dt>
+							<dd class="col-sm-8">{ display(data.Person.ValidFrom, "—") }</dd>
+							<dt class="col-sm-4">Expires at</dt>
+							<dd class="col-sm-8">{ display(data.Person.ExpireAt, "—") }</dd>
 							<dt class="col-sm-4">Groups</dt>
 							<dd class="col-sm-8">
 								if len(data.Person.Groups) == 0 {
@@ -212,7 +231,30 @@ templ PersonDetail(data PersonData) {
 					</div>
 				</div>
 			</div>
-			<div class="col-lg-5"><div class="card"><div class="card-header"><h2 class="card-title">Raw attributes</h2></div><div class="card-body"><details><summary>Show read-only attributes</summary><pre class="raw-attrs mt-3"><code>{ rawAttrs(data.Person.Attrs) }</code></pre></details></div></div></div>
+			<div class="col-lg-5">
+				<div class="card">
+					<div class="card-header"><h2 class="card-title">Account validity</h2></div>
+					<div class="card-body">
+						<form method="post" action={ templ.SafeURL("/people/" + data.Person.Name + "/validity") }>
+							<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
+							<div class="mb-2"><label class="form-label" for="valid_from">Valid from (RFC3339)</label><input class="form-control" id="valid_from" name="valid_from" value={ data.Person.ValidFrom } placeholder="2026-01-01T00:00:00Z"/></div>
+							<div class="mb-2"><label class="form-label" for="expire_at">Expires at (RFC3339)</label><input class="form-control" id="expire_at" name="expire_at" value={ data.Person.ExpireAt } placeholder="2027-01-01T00:00:00Z"/></div>
+							<small class="form-hint mb-2">Leave a field blank to clear it. Recent reauthentication is required.</small>
+							<div class="d-flex flex-wrap gap-2 mt-2">
+								<button class="btn btn-primary" name="action" value="save">Save validity</button>
+								<button class="btn btn-outline-danger" name="action" value="lock">Lock immediately (epoch)</button>
+								if data.Person.ExpireAt != "" {
+									<button class="btn btn-outline-secondary" name="action" value="clear_expire">Clear expiry</button>
+								}
+								if data.Person.ValidFrom != "" {
+									<button class="btn btn-outline-secondary" name="action" value="clear_valid_from">Clear valid-from</button>
+								}
+							</div>
+						</form>
+					</div>
+				</div>
+				<div class="card mt-3"><div class="card-header"><h2 class="card-title">Raw attributes</h2></div><div class="card-body"><details><summary>Show read-only attributes</summary><pre class="raw-attrs mt-3"><code>{ rawAttrs(data.Person.Attrs) }</code></pre></details></div></div>
+			</div>
 		</div>
 		<div class="row row-cards mt-1">@SSHKeysCard("person", data.Person.Name, data.SSHKeys, data.Session.CSRF)
 <div class="col-lg-6">@UnixAccountCard("person", data.Person.Name, data.Unix, data.Session.CSRF)
@@ -257,9 +299,40 @@ templ GroupForm(data LayoutData) {
 	}
 }
 
+templ GroupEditForm(data GroupData) {
+	@Layout(data.LayoutData) {
+		<div class="content-narrow">
+			<div class="page-header"><h1 class="page-title">Edit { data.Group.Name }</h1></div>
+			<div class="card mt-3">
+				<div class="card-body">
+					<form method="post" action={ templ.SafeURL("/groups/" + data.Group.Name + "/edit") }>
+						<input type="hidden" name="csrf" value={ data.Session.CSRF }/>
+						<div class="mb-3"><label class="form-label required" for="name">Name</label><input class="form-control" id="name" name="name" required pattern="[a-z0-9_.-]+" value={ data.Group.Name }/></div>
+						<div class="mb-3"><label class="form-label" for="description">Description</label><input class="form-control" id="description" name="description" value={ data.Group.Description }/><small class="form-hint">Leave blank to clear.</small></div>
+						<div class="mb-3"><label class="form-label" for="emails">Email addresses</label><textarea class="form-control" id="emails" name="emails" rows="3" placeholder="group@example.test">{ strings.Join(data.Group.Emails, "\n") }</textarea><small class="form-hint">One email address per line. The first address is primary. Leave blank to clear.</small></div>
+						<div class="mb-3">
+							<label class="form-label" for="managed_by">Entry manager</label>
+							<select class="form-select" id="managed_by" name="managed_by">
+								<option value="">Unchanged</option>
+								if data.Group.ManagedBy != "" && !hasMatchingGroup(data.Groups, data.Group.ManagedBy) {
+									<option value={ data.Group.ManagedBy } selected>{ data.Group.ManagedBy }</option>
+								}
+								for _, candidate := range data.Groups {
+									<option value={ candidate.Name } selected?={ groupMatchesIdentifier(candidate, data.Group.ManagedBy) }>{ candidate.Name }</option>
+								}
+							</select>
+						</div>
+						<button class="btn btn-primary">Save</button> <a class="btn btn-link" href={ templ.SafeURL("/groups/" + data.Group.Name) }>Cancel</a>
+					</form>
+				</div>
+			</div>
+		</div>
+	}
+}
+
 templ GroupDetail(data GroupData) {
 	@Layout(data.LayoutData) {
-		<div class="page-header"><h1 class="page-title">{ data.Group.Name }</h1></div>
+		<div class="page-header"><div class="row align-items-center"><div class="col"><h1 class="page-title">{ data.Group.Name }</h1></div><div class="col-auto"><a class="btn btn-outline-primary" href={ templ.SafeURL("/groups/" + data.Group.Name + "/edit") }>Edit</a> <a class="btn btn-outline-danger" href={ templ.SafeURL("/groups/" + data.Group.Name + "/delete") }>Delete</a></div></div></div>
 		<div class="row row-cards mt-1">
 			<div class="col-lg-7">
 				<div class="card">
@@ -289,7 +362,7 @@ templ GroupDetail(data GroupData) {
 						</form>
 					</div>
 				</div>
-				<div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd></dl></div></div>
+				<div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd><dt>Email</dt><dd>{ display(strings.Join(data.Group.Emails, ", "), "—") }</dd><dt>Managed by</dt><dd>{ display(data.Group.ManagedBy, "—") }</dd></dl></div></div>
 			</div>
 		</div>
 		<div class="row mt-3"><div class="col-lg-6">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)
@@ -297,11 +370,29 @@ templ GroupDetail(data GroupData) {
 	}
 }
 
+func personName(person *domain.Person) string {
+	if person == nil {
+		return ""
+	}
+	return person.Name
+}
 func personDisplay(person *domain.Person) string {
 	if person == nil {
 		return ""
 	}
 	return person.DisplayName
+}
+func personLegalName(person *domain.Person) string {
+	if person == nil {
+		return ""
+	}
+	return person.LegalName
+}
+func personEmailsText(person *domain.Person) string {
+	if person == nil {
+		return ""
+	}
+	return strings.Join(person.Emails, "\n")
 }
 func personFormTitle(person *domain.Person) string {
 	if person == nil {

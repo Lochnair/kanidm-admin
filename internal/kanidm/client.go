@@ -292,8 +292,47 @@ func (c *Client) CreatePerson(ctx context.Context, token string, input domain.Cr
 	return err
 }
 func (c *Client) UpdatePerson(ctx context.Context, token, id string, input domain.UpdatePersonInput) error {
-	body := domain.Entry{Attrs: map[string][]string{"displayname": {input.DisplayName}}}
-	_, err := c.do(ctx, http.MethodPatch, "/v1/person/"+escape(id), token, body, nil)
+	attrs := map[string][]string{}
+	if input.Name != "" {
+		attrs["name"] = []string{input.Name}
+	}
+	if input.DisplayName != "" {
+		attrs["displayname"] = []string{input.DisplayName}
+	}
+	if input.LegalName != nil {
+		if *input.LegalName == "" {
+			attrs["legalname"] = []string{}
+		} else {
+			attrs["legalname"] = []string{*input.LegalName}
+		}
+	}
+	if input.Emails != nil {
+		if len(*input.Emails) == 0 {
+			attrs["mail"] = []string{}
+		} else {
+			attrs["mail"] = append([]string(nil), (*input.Emails)...)
+		}
+	}
+	if len(attrs) == 0 {
+		return errors.New("empty person update")
+	}
+	_, err := c.do(ctx, http.MethodPatch, "/v1/person/"+escape(id), token, domain.Entry{Attrs: attrs}, nil)
+	return err
+}
+func (c *Client) SetPersonValidFrom(ctx context.Context, token, id, rfc3339 string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/person/"+escape(id)+"/_attr/account_valid_from", token, []string{rfc3339}, nil)
+	return err
+}
+func (c *Client) ClearPersonValidFrom(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/person/"+escape(id)+"/_attr/account_valid_from", token, []string{}, nil)
+	return err
+}
+func (c *Client) SetPersonExpireAt(ctx context.Context, token, id, rfc3339 string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/person/"+escape(id)+"/_attr/account_expire", token, []string{rfc3339}, nil)
+	return err
+}
+func (c *Client) ClearPersonExpireAt(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/person/"+escape(id)+"/_attr/account_expire", token, []string{}, nil)
 	return err
 }
 func (c *Client) DeletePerson(ctx context.Context, token, id string) error {
@@ -322,6 +361,34 @@ func (c *Client) GetGroup(ctx context.Context, token, id string) (*domain.Group,
 func (c *Client) CreateGroup(ctx context.Context, token string, input domain.CreateGroupInput) error {
 	body := domain.Entry{Attrs: map[string][]string{"name": {input.Name}}}
 	_, err := c.do(ctx, http.MethodPost, "/v1/group", token, body, nil)
+	return err
+}
+func (c *Client) RenameGroup(ctx context.Context, token, id, newName string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/group/"+escape(id)+"/_attr/name", token, []string{newName}, nil)
+	return err
+}
+func (c *Client) SetGroupDescription(ctx context.Context, token, id, description string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/group/"+escape(id)+"/_attr/description", token, []string{description}, nil)
+	return err
+}
+func (c *Client) ClearGroupDescription(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/group/"+escape(id)+"/_attr/description", token, []string{}, nil)
+	return err
+}
+func (c *Client) SetGroupEmails(ctx context.Context, token, id string, emails []string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/group/"+escape(id)+"/_attr/mail", token, emails, nil)
+	return err
+}
+func (c *Client) ClearGroupEmails(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/group/"+escape(id)+"/_attr/mail", token, []string{}, nil)
+	return err
+}
+func (c *Client) SetGroupManagedBy(ctx context.Context, token, id, managedBy string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/group/"+escape(id)+"/_attr/entry_managed_by", token, []string{managedBy}, nil)
+	return err
+}
+func (c *Client) DeleteGroup(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/group/"+escape(id), token, []string{}, nil)
 	return err
 }
 func (c *Client) AddGroupMember(ctx context.Context, token, groupID, memberID string) error {

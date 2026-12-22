@@ -76,6 +76,7 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("GET /people/{id}", a.personDetail)
 	protected.HandleFunc("GET /people/{id}/edit", a.personEditPage)
 	protected.HandleFunc("POST /people/{id}/edit", a.personEdit)
+	protected.HandleFunc("POST /people/{id}/validity", a.personValidity)
 	protected.HandleFunc("GET /people/{id}/delete", a.personDeletePage)
 	protected.HandleFunc("POST /people/{id}/delete", a.personDelete)
 	protected.HandleFunc("POST /people/{id}/ssh-keys", a.personSSHKeyAdd)
@@ -107,6 +108,10 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("GET /groups/new", a.groupNew)
 	protected.HandleFunc("POST /groups", a.groupCreate)
 	protected.HandleFunc("GET /groups/{id}", a.groupDetail)
+	protected.HandleFunc("GET /groups/{id}/edit", a.groupEditPage)
+	protected.HandleFunc("POST /groups/{id}/edit", a.groupEdit)
+	protected.HandleFunc("GET /groups/{id}/delete", a.groupDeletePage)
+	protected.HandleFunc("POST /groups/{id}/delete", a.groupDelete)
 	protected.HandleFunc("POST /groups/{id}/members/add", a.groupMemberAdd)
 	protected.HandleFunc("POST /groups/{id}/members/remove", a.groupMemberRemove)
 	protected.HandleFunc("POST /groups/{id}/unix", a.groupUnixExtend)
@@ -529,7 +534,28 @@ func (a *App) personCreate(w http.ResponseWriter, r *http.Request) {
 		a.mutationError(w, r, "Create person", "people", validationError(), "Name must use lowercase letters, numbers, dot, underscore or hyphen; display name is required.")
 		return
 	}
-	err := a.mutate(r, item, "person.create", "person", input.Name, nil, func() error { return a.client.CreatePerson(r.Context(), item.Token, input) })
+	legalName := strings.TrimSpace(r.FormValue("legalname"))
+	emails, err := domain.ParseEmails(r.FormValue("emails"))
+	if err != nil {
+		a.mutationError(w, r, "Create person", "people", validationError(), err.Error())
+		return
+	}
+	err = a.mutate(r, item, "person.create", "person", input.Name, nil, func() error {
+		if err := a.client.CreatePerson(r.Context(), item.Token, input); err != nil {
+			return err
+		}
+		if legalName == "" && len(emails) == 0 {
+			return nil
+		}
+		var patch domain.UpdatePersonInput
+		if legalName != "" {
+			patch.LegalName = &legalName
+		}
+		if len(emails) > 0 {
+			patch.Emails = &emails
+		}
+		return a.client.UpdatePerson(r.Context(), item.Token, input.Name, patch)
+	})
 	if err != nil {
 		a.mutationError(w, r, "Create person", "people", err, safeError(err))
 		return
@@ -568,14 +594,179 @@ func (a *App) personEdit(w http.ResponseWriter, r *http.Request) {
 		a.mutationError(w, r, "Edit person", "people", validationError(), "Display name is required.")
 		return
 	}
-	err := a.mutate(r, item, "person.update", "person", id, map[string]string{"attributes": "displayname"}, func() error {
-		return a.client.UpdatePerson(r.Context(), item.Token, id, domain.UpdatePersonInput{DisplayName: displayName})
+	input := domain.UpdatePersonInput{DisplayName: displayName}
+	attrs := []string{"displayname"}
+	nextID := id
+	if r.Form.Has("name") {
+		name := strings.TrimSpace(r.FormValue("name"))
+		if !safeName.MatchString(name) {
+			a.mutationError(w, r, "Edit person", "people", validationError(), "Name must use lowercase letters, numbers, dot, underscore or hyphen.")
+			return
+		}
+		if name != id {
+			input.Name = name
+			nextID = name
+			attrs = append([]string{"name"}, attrs...)
+		}
+	}
+	if r.Form.Has("legalname") {
+		legalName := strings.TrimSpace(r.FormValue("legalname"))
+		input.LegalName = &legalName
+		attrs = append(attrs, "legalname")
+	}
+	if r.Form.Has("emails") {
+		emails, err := domain.ParseEmails(r.FormValue("emails"))
+		if err != nil {
+			a.mutationError(w, r, "Edit person", "people", validationError(), err.Error())
+			return
+		}
+		input.Emails = &emails
+		attrs = append(attrs, "mail")
+	}
+	err := a.mutate(r, item, "person.update", "person", id, map[string]string{"attributes": strings.Join(attrs, ",")}, func() error {
+		return a.client.UpdatePerson(r.Context(), item.Token, id, input)
 	})
 	if err != nil {
 		a.mutationError(w, r, "Edit person", "people", err, safeError(err))
 		return
 	}
-	http.Redirect(w, r, "/people/"+url.PathEscape(id)+"?flash=Person+updated", http.StatusSeeOther)
+	http.Redirect(w, r, "/people/"+url.PathEscape(nextID)+"?flash=Person+updated", http.StatusSeeOther)
+}
+
+const kanidmEpochTimestamp = "1970-01-01T00:00:00Z"
+
+type accountValidityOps struct {
+	title, active, targetType, actionName, backURL string
+	currentValidFrom, currentExpireAt              string
+	setValidFrom                                   func(string) error
+	clearValidFrom                                 func() error
+	setExpireAt                                    func(string) error
+	clearExpireAt                                  func() error
+}
+
+func (a *App) updateAccountValidity(w http.ResponseWriter, r *http.Request, id string, ops accountValidityOps) {
+	item := current(r)
+	action := strings.TrimSpace(r.FormValue("action"))
+	if action == "" {
+		action = "save"
+	}
+	switch action {
+	case "lock":
+		err := a.mutate(r, item, ops.actionName, ops.targetType, id, map[string]string{"mode": "lock", "account_expire": kanidmEpochTimestamp}, func() error {
+			return ops.setExpireAt(kanidmEpochTimestamp)
+		})
+		if err != nil {
+			a.mutationError(w, r, ops.title, ops.active, err, safeError(err))
+			return
+		}
+		http.Redirect(w, r, ops.backURL+"?flash=Account+locked+immediately", http.StatusSeeOther)
+	case "clear_expire":
+		err := a.mutate(r, item, ops.actionName, ops.targetType, id, map[string]string{"attributes": "account_expire", "mode": "clear"}, ops.clearExpireAt)
+		if err != nil {
+			a.mutationError(w, r, ops.title, ops.active, err, safeError(err))
+			return
+		}
+		http.Redirect(w, r, ops.backURL+"?flash=Account+expiry+cleared", http.StatusSeeOther)
+	case "clear_valid_from":
+		err := a.mutate(r, item, ops.actionName, ops.targetType, id, map[string]string{"attributes": "account_valid_from", "mode": "clear"}, ops.clearValidFrom)
+		if err != nil {
+			a.mutationError(w, r, ops.title, ops.active, err, safeError(err))
+			return
+		}
+		http.Redirect(w, r, ops.backURL+"?flash=Account+valid-from+cleared", http.StatusSeeOther)
+	case "save":
+		rawValidFrom := strings.TrimSpace(r.FormValue("valid_from"))
+		rawExpireAt := strings.TrimSpace(r.FormValue("expire_at"))
+		var validFromTime, expireAtTime time.Time
+		var normalizedValidFrom, normalizedExpireAt string
+		var err error
+		if rawValidFrom != "" {
+			validFromTime, err = domain.ParseRFC3339Timestamp(rawValidFrom)
+			if err != nil {
+				a.mutationError(w, r, ops.title, ops.active, validationError(), "Valid from: "+err.Error())
+				return
+			}
+			normalizedValidFrom = validFromTime.Format(time.RFC3339)
+		}
+		if rawExpireAt != "" {
+			expireAtTime, err = domain.ParseRFC3339Timestamp(rawExpireAt)
+			if err != nil {
+				a.mutationError(w, r, ops.title, ops.active, validationError(), "Expires at: "+err.Error())
+				return
+			}
+			normalizedExpireAt = expireAtTime.Format(time.RFC3339)
+		}
+		if rawValidFrom != "" && rawExpireAt != "" && expireAtTime.Unix() != 0 && !expireAtTime.After(validFromTime) {
+			a.mutationError(w, r, ops.title, ops.active, validationError(), "Expires at must be after valid from.")
+			return
+		}
+		changedAttrs := []string{}
+		steps := []func() error{}
+		if normalizedValidFrom != ops.currentValidFrom {
+			changedAttrs = append(changedAttrs, "account_valid_from")
+			if normalizedValidFrom == "" {
+				steps = append(steps, ops.clearValidFrom)
+			} else {
+				v := normalizedValidFrom
+				steps = append(steps, func() error { return ops.setValidFrom(v) })
+			}
+		}
+		if normalizedExpireAt != ops.currentExpireAt {
+			changedAttrs = append(changedAttrs, "account_expire")
+			if normalizedExpireAt == "" {
+				steps = append(steps, ops.clearExpireAt)
+			} else {
+				v := normalizedExpireAt
+				steps = append(steps, func() error { return ops.setExpireAt(v) })
+			}
+		}
+		if len(steps) == 0 {
+			http.Redirect(w, r, ops.backURL+"?flash=No+changes+to+save", http.StatusSeeOther)
+			return
+		}
+		err = a.mutate(r, item, ops.actionName, ops.targetType, id, map[string]string{"attributes": strings.Join(changedAttrs, ",")}, func() error {
+			for _, step := range steps {
+				if err := step(); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			a.mutationError(w, r, ops.title, ops.active, err, safeError(err))
+			return
+		}
+		http.Redirect(w, r, ops.backURL+"?flash=Account+validity+updated", http.StatusSeeOther)
+	default:
+		a.mutationError(w, r, ops.title, ops.active, validationError(), "Unsupported validity action.")
+	}
+}
+
+func (a *App) personValidity(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/people/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	person, err := a.loadPerson(r)
+	if err != nil || person == nil {
+		a.renderError(w, r, "Person", "people", notFound(err))
+		return
+	}
+	item := current(r)
+	a.updateAccountValidity(w, r, id, accountValidityOps{
+		title:            "Account validity",
+		active:           "people",
+		targetType:       "person",
+		actionName:       "person.validity.update",
+		backURL:          backURL,
+		currentValidFrom: person.ValidFrom,
+		currentExpireAt:  person.ExpireAt,
+		setValidFrom:     func(v string) error { return a.client.SetPersonValidFrom(r.Context(), item.Token, id, v) },
+		clearValidFrom:   func() error { return a.client.ClearPersonValidFrom(r.Context(), item.Token, id) },
+		setExpireAt:      func(v string) error { return a.client.SetPersonExpireAt(r.Context(), item.Token, id, v) },
+		clearExpireAt:    func() error { return a.client.ClearPersonExpireAt(r.Context(), item.Token, id) },
+	})
 }
 func (a *App) personDeletePage(w http.ResponseWriter, r *http.Request) {
 	person, err := a.loadPerson(r)
@@ -656,6 +847,133 @@ func (a *App) groupDetail(w http.ResponseWriter, r *http.Request) {
 	data := templates.GroupData{LayoutData: a.layout(r, group.Name, "groups"), Group: *group, Candidates: people, Unix: unix}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.GroupDetail(data))
+}
+func (a *App) groupEditPage(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	group, err := a.client.GetGroup(r.Context(), item.Token, r.PathValue("id"))
+	if err != nil || group == nil {
+		a.renderError(w, r, "Edit group", "groups", notFound(err))
+		return
+	}
+	groups, _ := a.client.ListGroups(r.Context(), item.Token)
+	data := templates.GroupData{LayoutData: a.layout(r, "Edit "+group.Name, "groups"), Group: *group, Groups: groups}
+	a.render(w, r, http.StatusOK, templates.GroupEditForm(data))
+}
+func (a *App) groupEdit(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	id := r.PathValue("id")
+	group, err := a.client.GetGroup(r.Context(), item.Token, id)
+	if err != nil || group == nil {
+		a.renderError(w, r, "Edit group", "groups", notFound(err))
+		return
+	}
+	nextID := id
+	var newName string
+	if r.Form.Has("name") {
+		newName = strings.TrimSpace(r.FormValue("name"))
+		if !safeName.MatchString(newName) {
+			a.mutationError(w, r, "Edit group", "groups", validationError(), "Name must use lowercase letters, numbers, dot, underscore or hyphen.")
+			return
+		}
+		if newName != group.Name {
+			nextID = newName
+		} else {
+			newName = ""
+		}
+	}
+	changedAttrs := []string{}
+	steps := []func() error{}
+	if r.Form.Has("description") {
+		description := strings.TrimSpace(r.FormValue("description"))
+		if description != group.Description {
+			changedAttrs = append(changedAttrs, "description")
+			if description == "" {
+				steps = append(steps, func() error { return a.client.ClearGroupDescription(r.Context(), item.Token, id) })
+			} else {
+				desc := description
+				steps = append(steps, func() error { return a.client.SetGroupDescription(r.Context(), item.Token, id, desc) })
+			}
+		}
+	}
+	if r.Form.Has("emails") {
+		emails, err := domain.ParseEmails(r.FormValue("emails"))
+		if err != nil {
+			a.mutationError(w, r, "Edit group", "groups", validationError(), err.Error())
+			return
+		}
+		if !equalStringSlices(emails, group.Emails) {
+			changedAttrs = append(changedAttrs, "mail")
+			if len(emails) == 0 {
+				steps = append(steps, func() error { return a.client.ClearGroupEmails(r.Context(), item.Token, id) })
+			} else {
+				mailCopy := append([]string(nil), emails...)
+				steps = append(steps, func() error { return a.client.SetGroupEmails(r.Context(), item.Token, id, mailCopy) })
+			}
+		}
+	}
+	if managedBy := strings.TrimSpace(r.FormValue("managed_by")); managedBy != "" && managedBy != group.ManagedBy && !strings.HasPrefix(group.ManagedBy, managedBy+"@") {
+		changedAttrs = append(changedAttrs, "entry_managed_by")
+		mgr := managedBy
+		steps = append(steps, func() error { return a.client.SetGroupManagedBy(r.Context(), item.Token, id, mgr) })
+	}
+	if newName != "" {
+		changedAttrs = append(changedAttrs, "name")
+		renamed := newName
+		steps = append(steps, func() error { return a.client.RenameGroup(r.Context(), item.Token, id, renamed) })
+	}
+	if len(steps) == 0 {
+		http.Redirect(w, r, "/groups/"+url.PathEscape(id)+"?flash=No+changes+to+save", http.StatusSeeOther)
+		return
+	}
+	err = a.mutate(r, item, "group.update", "group", id, map[string]string{"attributes": strings.Join(changedAttrs, ",")}, func() error {
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		a.mutationError(w, r, "Edit group", "groups", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, "/groups/"+url.PathEscape(nextID)+"?flash=Group+updated", http.StatusSeeOther)
+}
+func (a *App) groupDeletePage(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	group, err := a.client.GetGroup(r.Context(), item.Token, r.PathValue("id"))
+	if err != nil || group == nil {
+		a.renderError(w, r, "Delete group", "groups", notFound(err))
+		return
+	}
+	a.render(w, r, http.StatusOK, templates.DeleteGroup(templates.GroupData{LayoutData: a.layout(r, "Delete "+group.Name, "groups"), Group: *group}))
+}
+func (a *App) groupDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/groups/"+url.PathEscape(id)+"/delete") {
+		return
+	}
+	if r.FormValue("confirmation") != id {
+		a.mutationError(w, r, "Delete group", "groups", validationError(), "Confirmation did not match the group name.")
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "group.delete", "group", id, map[string]string{"behavior": "Kanidm recycle bin"}, func() error { return a.client.DeleteGroup(r.Context(), item.Token, id) }); err != nil {
+		a.mutationError(w, r, "Delete group", "groups", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, "/groups?flash=Group+deleted", http.StatusSeeOther)
+}
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 func (a *App) groupMemberAdd(w http.ResponseWriter, r *http.Request) { a.groupMemberChange(w, r, true) }
 func (a *App) groupMemberRemove(w http.ResponseWriter, r *http.Request) {
