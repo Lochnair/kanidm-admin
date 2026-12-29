@@ -1,8 +1,10 @@
 package httpapp
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,6 +70,14 @@ func newOAuth2EditPanel(t *testing.T, entry domain.Entry, recorder *audit.Record
 		}
 		if r.URL.Path == "/v1/oauth2/demo-renamed/_attr/oauth2_refresh_token_expiry" && r.Method == http.MethodDelete {
 			io.WriteString(w, "null")
+			return
+		}
+		if r.URL.Path == "/v1/oauth2/demo/_image" && (r.Method == http.MethodPost || r.Method == http.MethodDelete) {
+			io.WriteString(w, "null")
+			return
+		}
+		if r.URL.Path == "/v1/group" && r.Method == http.MethodGet {
+			io.WriteString(w, "[]")
 			return
 		}
 		if r.URL.Path != "/v1/oauth2/demo" {
@@ -413,4 +423,260 @@ func TestOAuth2EditStillFailsClosedWhenAuditIsUnavailable(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	assertNoOAuth2Patch(t, capture)
+}
+
+func TestOAuth2PKCEAndLegacyCryptoToggles(t *testing.T) {
+	auditPath := t.TempDir() + "/audit.jsonl"
+	panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("confidential"), audit.New(auditPath, false))
+
+	// Recent auth required before disabling PKCE
+	resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/pkce", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"disable"}, "confirmation": {"demo"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/reauth?") {
+		t.Fatalf("expected reauth redirect, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	panel.store.MarkRecentAuth(item.ID)
+	// Wrong confirmation rejected
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/pkce", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"disable"}, "confirmation": {"wrong"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong pkce confirmation status %d", resp.StatusCode)
+	}
+
+	// Disable PKCE with confirmation
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/pkce", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"disable"}, "confirmation": {"demo"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("disable pkce status %d", resp.StatusCode)
+	}
+	assertOAuth2Patch(t, capture, map[string][]string{"oauth2_allow_insecure_client_disable_pkce": {"true"}})
+
+	// Re-enable PKCE without confirmation
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/pkce", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"enable"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable pkce status %d", resp.StatusCode)
+	}
+
+	// Enable legacy crypto requires confirmation
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/legacy-crypto", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"enable"}, "confirmation": {"wrong"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong legacy confirmation status %d", resp.StatusCode)
+	}
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/legacy-crypto", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"enable"}, "confirmation": {"demo"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable legacy status %d", resp.StatusCode)
+	}
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/legacy-crypto", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "action": {"disable"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("disable legacy status %d", resp.StatusCode)
+	}
+
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"oauth2.pkce.update"`) || !strings.Contains(string(data), `"oauth2.legacy_crypto.update"`) {
+		t.Fatalf("missing audit actions in %s", data)
+	}
+}
+
+func TestOAuth2PublicClientCannotDisablePKCE(t *testing.T) {
+	panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("public"), audit.New("", true))
+
+	// Detail page for public client does not render Disable PKCE form.
+	resp, err := browser.Get(panel.server.URL + "/oauth2/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(page), "/oauth2/demo/pkce") {
+		t.Fatalf("public client page unexpectedly rendered PKCE disable form")
+	}
+	if !strings.Contains(string(page), "requires PKCE for public OAuth2 clients") {
+		t.Fatalf("public client page missing PKCE required note")
+	}
+
+	// Direct POST to disable PKCE on public client returns 400 and does not PATCH Kanidm.
+	panel.store.MarkRecentAuth(item.ID)
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/pkce", panel.cfg.Origin(), url.Values{
+		"csrf":         {item.CSRF},
+		"action":       {"disable"},
+		"confirmation": {"demo"},
+	})
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "PKCE cannot be disabled for public OAuth2 clients.") {
+		t.Fatalf("public client disable PKCE response = %d %s", resp.StatusCode, body)
+	}
+	assertNoOAuth2Patch(t, capture)
+}
+
+func TestOAuth2CryptoKeyRotateAndRevoke(t *testing.T) {
+	auditPath := t.TempDir() + "/audit.jsonl"
+	panel, browser, item, capture := newOAuth2EditPanel(t, oauth2EditEntry("confidential"), audit.New(auditPath, false))
+
+	// Require recent auth
+	resp := postForm(t, browser, panel.server.URL+"/oauth2/demo/crypto-keys/rotate", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "rotate_at": {"now"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/reauth?") {
+		t.Fatalf("expected reauth redirect, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	panel.store.MarkRecentAuth(item.ID)
+	// Invalid timestamp rejected
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/crypto-keys/rotate", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "rotate_at": {"not-a-time"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid rotate_at status %d", resp.StatusCode)
+	}
+
+	// Valid RFC3339 timestamp
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/crypto-keys/rotate", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "rotate_at": {"2026-06-05T11:22:02+00:00"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("rotate status %d", resp.StatusCode)
+	}
+	assertOAuth2Patch(t, capture, map[string][]string{"key_action_rotate": {"2026-06-05T11:22:02Z"}})
+
+	// Revoke requires matching confirmation
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/crypto-keys/revoke", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "key_id": {"56f8e5344e08"}, "confirmation": {"wrong"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong revoke confirmation status %d", resp.StatusCode)
+	}
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/crypto-keys/revoke", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}, "key_id": {"56f8e5344e08"}, "confirmation": {"56f8e5344e08"}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("revoke status %d", resp.StatusCode)
+	}
+
+	foundRevoke := false
+	for _, req := range capture.snapshot() {
+		if req.Method == http.MethodPatch && strings.Contains(req.Body, `"key_action_revoke":["56f8e5344e08"]`) {
+			foundRevoke = true
+		}
+	}
+	if !foundRevoke {
+		t.Fatalf("missing key_action_revoke PATCH in %#v", capture.snapshot())
+	}
+}
+
+func postMultipartImage(t *testing.T, client *http.Client, target, origin, csrf, filename string, data []byte) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if csrf != "" {
+		if err := mw.WriteField("csrf", csrf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if filename != "" {
+		fw, err := mw.CreateFormFile("image", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, target, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestOAuth2ImageUploadAndDelete(t *testing.T) {
+	auditPath := t.TempDir() + "/audit.jsonl"
+	entry := oauth2EditEntry("confidential")
+	entry.Attrs["key_internal_data"] = []string{"56f8e5344e08: valid jws_es256 0"}
+	entry.Attrs["image"] = []string{"demo.png"}
+	panel, browser, item, capture := newOAuth2EditPanel(t, entry, audit.New(auditPath, false))
+
+	// Detail page renders PKCE, legacy crypto, keys, and image sections
+	resp, err := browser.Get(panel.server.URL + "/oauth2/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{"PKCE and legacy cryptography", "56f8e5344e08", "Custom image configured"} {
+		if !strings.Contains(string(page), want) {
+			t.Fatalf("detail page missing %q", want)
+		}
+	}
+
+	pngBytes := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("testpngdata")...)
+
+	// Missing CSRF on multipart upload is rejected with 403
+	resp = postMultipartImage(t, browser, panel.server.URL+"/oauth2/demo/image", panel.cfg.Origin(), "", "logo.png", pngBytes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing multipart CSRF status %d, want 403", resp.StatusCode)
+	}
+
+	// Invalid file content is rejected with 400
+	resp = postMultipartImage(t, browser, panel.server.URL+"/oauth2/demo/image", panel.cfg.Origin(), item.CSRF, "evil.png", []byte("not a png"))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid image status %d, want 400", resp.StatusCode)
+	}
+
+	// Oversized (>256KB) file is rejected with 400
+	bigPNG := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{0}, domain.MaxOAuth2ImageBytes)...)
+	resp = postMultipartImage(t, browser, panel.server.URL+"/oauth2/demo/image", panel.cfg.Origin(), item.CSRF, "big.png", bigPNG)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("oversized image status %d, want 400", resp.StatusCode)
+	}
+
+	// Valid PNG succeeds and forwards to /v1/oauth2/demo/_image
+	resp = postMultipartImage(t, browser, panel.server.URL+"/oauth2/demo/image", panel.cfg.Origin(), item.CSRF, "logo.png", pngBytes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/oauth2/demo?flash=Client+image+updated" {
+		t.Fatalf("upload status %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Delete image succeeds
+	resp = postForm(t, browser, panel.server.URL+"/oauth2/demo/image/delete", panel.cfg.Origin(), url.Values{"csrf": {item.CSRF}})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/oauth2/demo?flash=Client+image+removed" {
+		t.Fatalf("delete image status %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	var sawUpload, sawDelete bool
+	for _, req := range capture.snapshot() {
+		if req.Method == http.MethodPost && req.Path == "/v1/oauth2/demo/_image" && strings.Contains(req.Body, `name="image"`) && strings.Contains(req.Body, "Content-Type: image/png") {
+			sawUpload = true
+		}
+		if req.Method == http.MethodDelete && req.Path == "/v1/oauth2/demo/_image" {
+			sawDelete = true
+		}
+	}
+	if !sawUpload || !sawDelete {
+		t.Fatalf("expected upload and delete image requests, got %#v", capture.snapshot())
+	}
+
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"oauth2.image.set"`) || !strings.Contains(string(data), `"oauth2.image.delete"`) {
+		t.Fatalf("missing image audit actions in %s", data)
+	}
 }

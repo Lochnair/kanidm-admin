@@ -148,6 +148,12 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /oauth2/{id}/claim-maps/delete", a.oauth2ClaimMapDelete)
 	protected.HandleFunc("POST /oauth2/{id}/secret", a.oauth2SecretReveal)
 	protected.HandleFunc("POST /oauth2/{id}/secret/reset", a.oauth2SecretReset)
+	protected.HandleFunc("POST /oauth2/{id}/pkce", a.oauth2PKCE)
+	protected.HandleFunc("POST /oauth2/{id}/legacy-crypto", a.oauth2LegacyCrypto)
+	protected.HandleFunc("POST /oauth2/{id}/crypto-keys/rotate", a.oauth2CryptoKeysRotate)
+	protected.HandleFunc("POST /oauth2/{id}/crypto-keys/revoke", a.oauth2CryptoKeyRevoke)
+	protected.HandleFunc("POST /oauth2/{id}/image", a.oauth2ImageUpload)
+	protected.HandleFunc("POST /oauth2/{id}/image/delete", a.oauth2ImageDelete)
 	protected.HandleFunc("GET /oauth2/{id}/delete", a.oauth2DeletePage)
 	protected.HandleFunc("POST /oauth2/{id}/delete", a.oauth2Delete)
 	protected.HandleFunc("GET /service-accounts", a.serviceAccountList)
@@ -299,7 +305,21 @@ func (a *App) requireSession(next http.Handler) http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if err := r.ParseForm(); err != nil || !csrfValid(r.Form.Get("csrf"), item.CSRF) {
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				if err := r.ParseMultipartForm(1 << 20); err != nil {
+					var maxErr *http.MaxBytesError
+					if errors.As(err, &maxErr) {
+						a.errorText(w, http.StatusRequestEntityTooLarge, "Request body too large")
+						return
+					}
+					a.errorText(w, http.StatusForbidden, "CSRF validation failed")
+					return
+				}
+				if !csrfValid(r.FormValue("csrf"), item.CSRF) {
+					a.errorText(w, http.StatusForbidden, "CSRF validation failed")
+					return
+				}
+			} else if err := r.ParseForm(); err != nil || !csrfValid(r.Form.Get("csrf"), item.CSRF) {
 				a.errorText(w, http.StatusForbidden, "CSRF validation failed")
 				return
 			}

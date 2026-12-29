@@ -43,3 +43,29 @@ func TestOAuth2ConsentPromptIsRenderedOnlyForConfidentialClients(t *testing.T) {
 		})
 	}
 }
+
+func TestOAuth2PKCEDisableHiddenForPublicClients(t *testing.T) {
+	for _, test := range []struct {
+		clientType  string
+		wantDisable bool
+	}{
+		{clientType: "public", wantDisable: false},
+		{clientType: "confidential", wantDisable: true},
+	} {
+		t.Run(test.clientType, func(t *testing.T) {
+			client := domain.OAuth2Client{Name: "app", DisplayName: "App", ClientType: test.clientType, Attrs: map[string][]string{}}
+			var output bytes.Buffer
+			if err := OAuth2ClientDetail(OAuth2ClientData{LayoutData: testLayout(), Client: client}).Render(context.Background(), &output); err != nil {
+				t.Fatal(err)
+			}
+			html := output.String()
+			gotDisable := strings.Contains(html, `/oauth2/app/pkce`)
+			if gotDisable != test.wantDisable {
+				t.Fatalf("pkce disable form rendered=%t, want %t", gotDisable, test.wantDisable)
+			}
+			if !test.wantDisable && !strings.Contains(html, "requires PKCE for public OAuth2 clients") {
+				t.Fatalf("public client missing required PKCE explanation")
+			}
+		})
+	}
+}

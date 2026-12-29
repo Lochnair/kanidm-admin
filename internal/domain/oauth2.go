@@ -1,23 +1,44 @@
 package domain
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
+
+const MaxOAuth2ImageBytes = 256 << 10
 
 type OAuth2Client struct {
 	ID, Name, DisplayName, ClientID, ClientType, LandingURL string
 	Origins                                                 []string
 	ScopeMaps, SupplementalScopeMaps                        []OAuth2ScopeMap
 	ClaimMaps                                               []OAuth2ClaimMap
+	CryptoKeys                                              []OAuth2CryptoKey
 	DeviceFlow, StrictRedirect, AllowLocalhost              *bool
 	ConsentPrompt, PreferShortUsername                      *bool
+	AllowInsecureClientDisablePKCE, JWTLegacyCryptoEnable   *bool
 	RefreshTokenExpiry                                      *uint32
+	HasImage                                                bool
 	Attrs                                                   map[string][]string
+}
+
+type OAuth2CryptoKey struct {
+	ID, Status, Algorithm, ValidFrom, Raw string
+}
+
+func (c OAuth2Client) PKCEEnabled() bool {
+	return !effectiveBool(c.AllowInsecureClientDisablePKCE, false)
+}
+
+func (c OAuth2Client) LegacyCryptoEnabled() bool {
+	return effectiveBool(c.JWTLegacyCryptoEnable, false)
 }
 
 type OAuth2ScopeMap struct {
@@ -191,14 +212,137 @@ func OAuth2ClientFromEntry(e Entry) (OAuth2Client, error) {
 	if out.PreferShortUsername, err = boolAttr(e.Attrs, "oauth2prefershortusername", "oauth2_prefer_short_username"); err != nil {
 		return out, err
 	}
+	if out.AllowInsecureClientDisablePKCE, err = boolAttr(e.Attrs, "oauth2allowinsecureclientdisablepkce", "oauth2_allow_insecure_client_disable_pkce"); err != nil {
+		return out, err
+	}
+	if out.JWTLegacyCryptoEnable, err = boolAttr(e.Attrs, "oauth2jwtlegacycryptoenable", "oauth2_jwt_legacy_crypto_enable"); err != nil {
+		return out, err
+	}
 	if out.RefreshTokenExpiry, err = uint32Attr(e.Attrs, "oauth2refreshtokenexpiry", "oauth2_refresh_token_expiry"); err != nil {
 		return out, err
 	}
 	out.ScopeMaps = parseScopeMaps(attr(e.Attrs, "oauth2rsscopemap", "oauth2_rs_scope_map"))
 	out.SupplementalScopeMaps = parseScopeMaps(attr(e.Attrs, "oauth2rssupscopemap", "oauth2_rs_sup_scope_map"))
 	out.ClaimMaps = parseClaimMaps(attr(e.Attrs, "oauth2rsclaimmap", "oauth2_rs_claim_map"))
+	out.CryptoKeys = parseOAuth2CryptoKeys(attr(e.Attrs, "keyinternaldata", "key_internal_data"))
+	out.HasImage = len(attr(e.Attrs, "image")) > 0
 	out.Attrs = cloneAttrs(e.Attrs)
 	return out, nil
+}
+
+func parseOAuth2CryptoKeys(values []string) []OAuth2CryptoKey {
+	out := make([]OAuth2CryptoKey, 0, len(values))
+	for _, value := range values {
+		parts := strings.SplitN(value, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		id := strings.TrimSpace(parts[0])
+		if id == "" {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(parts[1]))
+		key := OAuth2CryptoKey{ID: id, Raw: value}
+		if len(fields) >= 1 {
+			key.Status = fields[0]
+		}
+		if len(fields) >= 2 {
+			key.Algorithm = fields[1]
+		}
+		if len(fields) >= 3 {
+			key.ValidFrom = fields[2]
+		}
+		out = append(out, key)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+var cryptoKeyIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func ValidCryptoKeyID(value string) bool {
+	return cryptoKeyIDPattern.MatchString(strings.TrimSpace(value))
+}
+
+func ParseKeyRotateAt(raw string, now time.Time) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "now") {
+		return now.UTC().Format(time.RFC3339), nil
+	}
+	parsed, err := ParseRFC3339Timestamp(trimmed)
+	if err != nil {
+		return "", errors.New("enter \"now\" or a valid RFC3339 timestamp, for example 2027-01-01T00:00:00Z")
+	}
+	return parsed.UTC().Format(time.RFC3339), nil
+}
+
+func ValidateOAuth2Image(filename string, data []byte) (string, string, error) {
+	if len(data) == 0 {
+		return "", "", errors.New("select a non-empty image file")
+	}
+	if len(data) > MaxOAuth2ImageBytes {
+		return "", "", errors.New("image exceeds the 256 KB maximum size")
+	}
+	contentType, ext := detectOAuth2ImageType(data)
+	if contentType == "" {
+		return "", "", errors.New("image must be a valid PNG, JPEG, GIF, WebP, or SVG file")
+	}
+	return sanitizeImageFilename(filename, ext), contentType, nil
+}
+
+func detectOAuth2ImageType(data []byte) (string, string) {
+	switch {
+	case len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
+		return "image/png", ".png"
+	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return "image/jpeg", ".jpg"
+	case len(data) >= 6 && (bytes.Equal(data[:6], []byte("GIF87a")) || bytes.Equal(data[:6], []byte("GIF89a"))):
+		return "image/gif", ".gif"
+	case len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+		return "image/webp", ".webp"
+	case isSVGImage(data):
+		return "image/svg+xml", ".svg"
+	default:
+		return "", ""
+	}
+}
+
+func isSVGImage(data []byte) bool {
+	if bytes.IndexByte(data, 0) != -1 || !utf8.Valid(data) {
+		return false
+	}
+	trimmed := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "<svg") {
+		return true
+	}
+	if strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(lower, "<!doctype svg") || strings.HasPrefix(lower, "<!--") {
+		return strings.Contains(lower, "<svg")
+	}
+	return false
+}
+
+var imageFilenameSanitizer = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func sanitizeImageFilename(raw, fallbackExt string) string {
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		return "icon" + fallbackExt
+	}
+	clean := imageFilenameSanitizer.ReplaceAllString(base, "_")
+	clean = strings.Trim(clean, "._")
+	if clean == "" {
+		return "icon" + fallbackExt
+	}
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+	if !strings.Contains(clean, ".") {
+		clean += fallbackExt
+	}
+	return clean
 }
 
 func parseScopeMaps(values []string) []OAuth2ScopeMap {

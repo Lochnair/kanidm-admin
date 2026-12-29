@@ -1,10 +1,16 @@
 package kanidm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strconv"
+	"strings"
 
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
 )
@@ -149,5 +155,87 @@ func (c *Client) SetOAuth2ClaimMap(ctx context.Context, token, name, claim, grou
 }
 func (c *Client) DeleteOAuth2ClaimMap(ctx context.Context, token, name, claim, group string) error {
 	_, err := c.do(ctx, http.MethodDelete, "/v1/oauth2/"+escape(name)+"/_claimmap/"+escape(claim)+"/"+escape(group), token, nil, nil)
+	return err
+}
+
+func (c *Client) SetOAuth2AllowInsecureDisablePKCE(ctx context.Context, token, name string, disablePKCE bool) error {
+	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: map[string][]string{
+		"oauth2_allow_insecure_client_disable_pkce": {strconv.FormatBool(disablePKCE)},
+	}}, nil)
+	return err
+}
+
+func (c *Client) SetOAuth2JWTLegacyCrypto(ctx context.Context, token, name string, enable bool) error {
+	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: map[string][]string{
+		"oauth2_jwt_legacy_crypto_enable": {strconv.FormatBool(enable)},
+	}}, nil)
+	return err
+}
+
+func (c *Client) RotateOAuth2CryptoKeys(ctx context.Context, token, name, rotateAtRFC3339 string) error {
+	if strings.TrimSpace(rotateAtRFC3339) == "" {
+		return errors.New("empty key rotation timestamp")
+	}
+	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: map[string][]string{
+		"key_action_rotate": {rotateAtRFC3339},
+	}}, nil)
+	return err
+}
+
+func (c *Client) RevokeOAuth2CryptoKey(ctx context.Context, token, name, keyID string) error {
+	if strings.TrimSpace(keyID) == "" {
+		return errors.New("empty cryptographic key ID")
+	}
+	_, err := c.do(ctx, http.MethodPatch, "/v1/oauth2/"+escape(name), token, domain.Entry{Attrs: map[string][]string{
+		"key_action_revoke": {keyID},
+	}}, nil)
+	return err
+}
+
+var multipartQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
+
+func (c *Client) SetOAuth2Image(ctx context.Context, token, name, filename, contentType string, data []byte) error {
+	if len(data) == 0 || strings.TrimSpace(contentType) == "" {
+		return errors.New("image data and content type are required")
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="image"; filename="%s"`, multipartQuoteEscaper.Replace(filename)))
+	header.Set("Content-Type", contentType)
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(data); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	path := "/v1/oauth2/" + escape(name) + "/_image"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return &APIError{Category: Unavailable, Operation: http.MethodPost + " " + path, SafeMessage: "Kanidm is unavailable"}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return classifyWithCode(http.MethodPost+" "+path, resp.StatusCode, parseErrorCode(raw))
+	}
+	return nil
+}
+
+func (c *Client) DeleteOAuth2Image(ctx context.Context, token, name string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/oauth2/"+escape(name)+"/_image", token, nil, nil)
 	return err
 }

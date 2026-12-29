@@ -1,10 +1,12 @@
 package httpapp
 
 import (
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
 	"github.com/Lochnair/kanidm-admin/v2/web/templates"
@@ -307,6 +309,157 @@ func (a *App) oauth2SecretReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oauthFlash(w, r, id, "Confidential+client+secret+reset")
+}
+func (a *App) oauth2PKCE(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/oauth2/"+url.PathEscape(id)) {
+		return
+	}
+	action := strings.TrimSpace(r.FormValue("action"))
+	var disablePKCE bool
+	var state, flash string
+	switch action {
+	case "disable":
+		if r.FormValue("confirmation") != id {
+			a.mutationError(w, r, "Disable PKCE", "oauth2", validationError(), "Confirmation did not match the client name.")
+			return
+		}
+		disablePKCE, state, flash = true, "disabled", "PKCE+disabled+for+client"
+	case "enable":
+		disablePKCE, state, flash = false, "enabled", "PKCE+enabled+for+client"
+	default:
+		a.mutationError(w, r, "Update PKCE setting", "oauth2", validationError(), "Invalid PKCE action.")
+		return
+	}
+	item := current(r)
+	if disablePKCE {
+		client, err := a.client.GetOAuth2Client(r.Context(), item.Token, id)
+		if err != nil || client == nil {
+			a.renderError(w, r, "Disable PKCE", "oauth2", notFound(err))
+			return
+		}
+		if client.ClientType == "public" {
+			a.mutationError(w, r, "Disable PKCE", "oauth2", validationError(), "PKCE cannot be disabled for public OAuth2 clients.")
+			return
+		}
+	}
+	if err := a.mutate(r, item, "oauth2.pkce.update", "oauth2_client", id, map[string]string{"pkce": state}, func() error {
+		return a.client.SetOAuth2AllowInsecureDisablePKCE(r.Context(), item.Token, id, disablePKCE)
+	}); err != nil {
+		a.mutationError(w, r, "Update PKCE setting", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, flash)
+}
+func (a *App) oauth2LegacyCrypto(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/oauth2/"+url.PathEscape(id)) {
+		return
+	}
+	action := strings.TrimSpace(r.FormValue("action"))
+	var enableLegacy bool
+	var state, flash string
+	switch action {
+	case "enable":
+		if r.FormValue("confirmation") != id {
+			a.mutationError(w, r, "Enable legacy crypto", "oauth2", validationError(), "Confirmation did not match the client name.")
+			return
+		}
+		enableLegacy, state, flash = true, "enabled", "Legacy+JWT+crypto+enabled"
+	case "disable":
+		enableLegacy, state, flash = false, "disabled", "Legacy+JWT+crypto+disabled"
+	default:
+		a.mutationError(w, r, "Update legacy crypto setting", "oauth2", validationError(), "Invalid legacy crypto action.")
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.legacy_crypto.update", "oauth2_client", id, map[string]string{"legacy_crypto": state}, func() error {
+		return a.client.SetOAuth2JWTLegacyCrypto(r.Context(), item.Token, id, enableLegacy)
+	}); err != nil {
+		a.mutationError(w, r, "Update legacy crypto setting", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, flash)
+}
+func (a *App) oauth2CryptoKeysRotate(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/oauth2/"+url.PathEscape(id)) {
+		return
+	}
+	rotateAt, err := domain.ParseKeyRotateAt(r.FormValue("rotate_at"), time.Now())
+	if err != nil {
+		a.mutationError(w, r, "Rotate cryptographic keys", "oauth2", validationError(), err.Error())
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.crypto_keys.rotate", "oauth2_client", id, map[string]string{"rotate_at": rotateAt}, func() error {
+		return a.client.RotateOAuth2CryptoKeys(r.Context(), item.Token, id, rotateAt)
+	}); err != nil {
+		a.mutationError(w, r, "Rotate cryptographic keys", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, "Cryptographic+key+rotation+scheduled")
+}
+func (a *App) oauth2CryptoKeyRevoke(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.requireRecent(w, r, "/oauth2/"+url.PathEscape(id)) {
+		return
+	}
+	keyID := strings.TrimSpace(r.FormValue("key_id"))
+	if !domain.ValidCryptoKeyID(keyID) {
+		a.mutationError(w, r, "Revoke cryptographic key", "oauth2", validationError(), "Enter a valid cryptographic key ID.")
+		return
+	}
+	if strings.TrimSpace(r.FormValue("confirmation")) != keyID {
+		a.mutationError(w, r, "Revoke cryptographic key", "oauth2", validationError(), "Confirmation did not match the cryptographic key ID.")
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.crypto_keys.revoke", "oauth2_client", id, map[string]string{"key_id": keyID}, func() error {
+		return a.client.RevokeOAuth2CryptoKey(r.Context(), item.Token, id, keyID)
+	}); err != nil {
+		a.mutationError(w, r, "Revoke cryptographic key", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, "Cryptographic+key+revoked")
+}
+func (a *App) oauth2ImageUpload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	file, header, err := r.FormFile("image")
+	if err != nil {
+		a.mutationError(w, r, "Upload client image", "oauth2", validationError(), "Select an image file to upload.")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, domain.MaxOAuth2ImageBytes+1))
+	if err != nil {
+		a.mutationError(w, r, "Upload client image", "oauth2", validationError(), "Unable to read the uploaded image.")
+		return
+	}
+	filename, contentType, err := domain.ValidateOAuth2Image(header.Filename, data)
+	if err != nil {
+		a.mutationError(w, r, "Upload client image", "oauth2", validationError(), err.Error())
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.image.set", "oauth2_client", id, map[string]string{"content_type": contentType, "bytes": strconv.Itoa(len(data))}, func() error {
+		return a.client.SetOAuth2Image(r.Context(), item.Token, id, filename, contentType, data)
+	}); err != nil {
+		a.mutationError(w, r, "Upload client image", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, "Client+image+updated")
+}
+func (a *App) oauth2ImageDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	item := current(r)
+	if err := a.mutate(r, item, "oauth2.image.delete", "oauth2_client", id, nil, func() error {
+		return a.client.DeleteOAuth2Image(r.Context(), item.Token, id)
+	}); err != nil {
+		a.mutationError(w, r, "Remove client image", "oauth2", err, safeError(err))
+		return
+	}
+	oauthFlash(w, r, id, "Client+image+removed")
 }
 func (a *App) oauth2DeletePage(w http.ResponseWriter, r *http.Request) {
 	client, groups, err := a.loadOAuth2(r)

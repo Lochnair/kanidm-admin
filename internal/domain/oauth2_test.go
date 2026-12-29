@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestOAuth2ClientFromEntryRejectsMultipleScalarValues(t *testing.T) {
@@ -169,5 +171,119 @@ func TestDiffOAuth2ClientUpdateRejectsUnsupportedType(t *testing.T) {
 	_, err := DiffOAuth2ClientUpdate(OAuth2Client{}, OAuth2ClientUpdateValues{})
 	if err == nil {
 		t.Fatal("accepted an OAuth2 client with no supported type")
+	}
+}
+
+func TestOAuth2ClientFromEntryParsesSecurityCryptoKeysAndImage(t *testing.T) {
+	entry := Entry{Attrs: map[string][]string{
+		"uuid":                                      {"id"},
+		"name":                                      {"demo"},
+		"displayname":                               {"Demo"},
+		"class":                                     {"oauth2_resource_server_basic"},
+		"oauth2_rs_origin_landing":                  {"https://demo.example/"},
+		"oauth2_allow_insecure_client_disable_pkce": {"true"},
+		"oauth2_jwt_legacy_crypto_enable":           {"true"},
+		"image":                                     {"demo.png"},
+		"key_internal_data": {
+			"8ba2fba530a3: valid jws_es256 0",
+			"56f8e5344e08: retained jws_es256 1745462028",
+		},
+	}}
+	client, err := OAuth2ClientFromEntry(entry)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.PKCEEnabled() {
+		t.Fatal("expected PKCE disabled when oauth2_allow_insecure_client_disable_pkce=true")
+	}
+	if !client.LegacyCryptoEnabled() {
+		t.Fatal("expected legacy crypto enabled")
+	}
+	if !client.HasImage {
+		t.Fatal("expected HasImage=true")
+	}
+	if len(client.CryptoKeys) != 2 {
+		t.Fatalf("expected 2 crypto keys, got %#v", client.CryptoKeys)
+	}
+	if client.CryptoKeys[0].ID != "56f8e5344e08" || client.CryptoKeys[0].Status != "retained" || client.CryptoKeys[0].Algorithm != "jws_es256" || client.CryptoKeys[0].ValidFrom != "1745462028" {
+		t.Fatalf("unexpected first key: %#v", client.CryptoKeys[0])
+	}
+	if client.CryptoKeys[1].ID != "8ba2fba530a3" || client.CryptoKeys[1].Status != "valid" {
+		t.Fatalf("unexpected second key: %#v", client.CryptoKeys[1])
+	}
+
+	defaults, err := OAuth2ClientFromEntry(Entry{Attrs: map[string][]string{
+		"uuid": {"id2"}, "name": {"def"}, "displayname": {"Def"}, "class": {"oauth2_resource_server_public"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !defaults.PKCEEnabled() || defaults.LegacyCryptoEnabled() || defaults.HasImage {
+		t.Fatalf("unexpected defaults: pkce=%v legacy=%v image=%v", defaults.PKCEEnabled(), defaults.LegacyCryptoEnabled(), defaults.HasImage)
+	}
+}
+
+func TestParseKeyRotateAtAndValidCryptoKeyID(t *testing.T) {
+	fixedNow := time.Date(2026, 6, 5, 11, 22, 2, 0, time.UTC)
+	got, err := ParseKeyRotateAt("now", fixedNow)
+	if err != nil || got != "2026-06-05T11:22:02Z" {
+		t.Fatalf("now -> %q %v", got, err)
+	}
+	got, err = ParseKeyRotateAt("", fixedNow)
+	if err != nil || got != "2026-06-05T11:22:02Z" {
+		t.Fatalf("empty -> %q %v", got, err)
+	}
+	got, err = ParseKeyRotateAt("2026-06-05T21:22:02+10:00", fixedNow)
+	if err != nil || got != "2026-06-05T11:22:02Z" {
+		t.Fatalf("rfc3339 -> %q %v", got, err)
+	}
+	if _, err := ParseKeyRotateAt("tomorrow", fixedNow); err == nil {
+		t.Fatal("accepted invalid rotate_at")
+	}
+	if !ValidCryptoKeyID("56f8e5344e08") || !ValidCryptoKeyID("key_1-abc") {
+		t.Fatal("rejected valid key ID")
+	}
+	for _, bad := range []string{"", "has space", "bad/slash", "bad:colon"} {
+		if ValidCryptoKeyID(bad) {
+			t.Fatalf("accepted invalid key ID %q", bad)
+		}
+	}
+}
+
+func TestValidateOAuth2Image(t *testing.T) {
+	cases := []struct {
+		name     string
+		filename string
+		data     []byte
+		wantType string
+		wantName string
+	}{
+		{"png", "../logo.png", append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, make([]byte, 16)...), "image/png", "logo.png"},
+		{"jpeg", "photo.jpg", []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}, "image/jpeg", "photo.jpg"},
+		{"gif", "anim.gif", []byte("GIF89a\x01\x00\x01\x00"), "image/gif", "anim.gif"},
+		{"webp", "icon.webp", []byte("RIFF\x10\x00\x00\x00WEBPVP8 "), "image/webp", "icon.webp"},
+		{"svg", "", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>`), "image/svg+xml", "icon.svg"},
+		{"xml-svg", "my icon!.svg", []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>`), "image/svg+xml", "my_icon_.svg"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotName, gotType, err := ValidateOAuth2Image(tc.filename, tc.data)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotType != tc.wantType || gotName != tc.wantName {
+				t.Fatalf("got (%q, %q), want (%q, %q)", gotName, gotType, tc.wantName, tc.wantType)
+			}
+		})
+	}
+	if _, _, err := ValidateOAuth2Image("empty.png", nil); err == nil {
+		t.Fatal("accepted empty image")
+	}
+	oversized := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{0}, MaxOAuth2ImageBytes)...)
+	if _, _, err := ValidateOAuth2Image("big.png", oversized); err == nil {
+		t.Fatal("accepted oversized image")
+	}
+	if _, _, err := ValidateOAuth2Image("fake.png", []byte("not an image at all")); err == nil {
+		t.Fatal("accepted non-image payload")
 	}
 }

@@ -1,8 +1,14 @@
 package kanidm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -88,5 +94,89 @@ func TestUpdateOAuth2ClientRejectsEmptyUpdateWithoutRequest(t *testing.T) {
 	defer capture.mu.Unlock()
 	if len(capture.calls) != 0 {
 		t.Fatalf("empty update sent %d requests", len(capture.calls))
+	}
+}
+
+func TestOAuth2SecurityCryptoAndImagePayloads(t *testing.T) {
+	client, capture := newRequestCapture(t)
+	ctx := context.Background()
+	if err := client.SetOAuth2AllowInsecureDisablePKCE(ctx, "alice-uat", "app", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetOAuth2AllowInsecureDisablePKCE(ctx, "alice-uat", "app", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetOAuth2JWTLegacyCrypto(ctx, "alice-uat", "app", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RotateOAuth2CryptoKeys(ctx, "alice-uat", "app", "2026-06-05T11:22:02Z"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RevokeOAuth2CryptoKey(ctx, "alice-uat", "app", "56f8e5344e08"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeleteOAuth2Image(ctx, "alice-uat", "app"); err != nil {
+		t.Fatal(err)
+	}
+	joined := capture.joined()
+	requireCaptured(t, joined,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"oauth2_allow_insecure_client_disable_pkce":["true"]}}`,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"oauth2_allow_insecure_client_disable_pkce":["false"]}}`,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"oauth2_jwt_legacy_crypto_enable":["true"]}}`,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"key_action_rotate":["2026-06-05T11:22:02Z"]}}`,
+		`PATCH /v1/oauth2/app Bearer alice-uat {"attrs":{"key_action_revoke":["56f8e5344e08"]}}`,
+		`DELETE /v1/oauth2/app/_image Bearer alice-uat`,
+	)
+	if err := client.RotateOAuth2CryptoKeys(ctx, "alice-uat", "app", " "); err == nil {
+		t.Fatal("accepted empty rotate timestamp")
+	}
+	if err := client.RevokeOAuth2CryptoKey(ctx, "alice-uat", "app", ""); err == nil {
+		t.Fatal("accepted empty key id")
+	}
+	if err := client.SetOAuth2Image(ctx, "alice-uat", "app", "logo.png", "image/png", nil); err == nil {
+		t.Fatal("accepted empty image data")
+	}
+}
+
+func TestSetOAuth2ImageSendsMultipartWithPartContentType(t *testing.T) {
+	pngBytes := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("pngpayload")...)
+	var gotMethod, gotPath, gotAuth, gotField, gotFilename, gotPartCT string
+	var gotData []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotAuth = r.Method, r.URL.Path, r.Header.Get("Authorization")
+		mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "multipart/form-data" {
+			t.Errorf("unexpected content-type %q: %v", r.Header.Get("Content-Type"), err)
+			http.Error(w, "bad ct", http.StatusBadRequest)
+			return
+		}
+		mr := multipart.NewReader(r.Body, params["boundary"])
+		part, err := mr.NextPart()
+		if err != nil {
+			t.Errorf("NextPart: %v", err)
+			http.Error(w, "bad part", http.StatusBadRequest)
+			return
+		}
+		gotField = part.FormName()
+		gotFilename = part.FileName()
+		gotPartCT = part.Header.Get("Content-Type")
+		gotData, _ = io.ReadAll(part)
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, "null")
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetOAuth2Image(context.Background(), "alice-uat", "demo", "logo.png", "image/png", pngBytes); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/v1/oauth2/demo/_image" || gotAuth != "Bearer alice-uat" {
+		t.Fatalf("request %s %s %s", gotMethod, gotPath, gotAuth)
+	}
+	if gotField != "image" || gotFilename != "logo.png" || gotPartCT != "image/png" || !bytes.Equal(gotData, pngBytes) {
+		t.Fatalf("part field=%q file=%q ct=%q data=%q", gotField, gotFilename, gotPartCT, gotData)
 	}
 }
