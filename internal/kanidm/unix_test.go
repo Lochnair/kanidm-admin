@@ -12,7 +12,13 @@ func TestUnixExtensionEndpoints(t *testing.T) {
 	if err := client.ExtendGroupUnix(context.Background(), "alice-uat", "users", domain.GroupUnixExtend{}); err != nil {
 		t.Fatal(err)
 	}
-	requireCaptured(t, capture.joined(), "POST /v1/group/users/_unix")
+	if err := client.ResetServiceAccountUnixGID(context.Background(), "alice-uat", "svc"); err != nil {
+		t.Fatal(err)
+	}
+	requireCaptured(t, capture.joined(),
+		"POST /v1/group/users/_unix",
+		"DELETE /v1/service_account/svc/_attr/gidnumber Bearer alice-uat []",
+	)
 }
 func TestForbiddenEndpointsAreUnused(t *testing.T) {
 	client, capture := newRequestCapture(t)

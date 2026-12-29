@@ -38,3 +38,7 @@ func (c *Client) ExtendServiceAccountUnix(ctx context.Context, token, id string,
 	_, err := c.do(ctx, http.MethodPost, "/v1/service_account/"+escape(id)+"/_unix", token, input, nil)
 	return err
 }
+func (c *Client) ResetServiceAccountUnixGID(ctx context.Context, token, id string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id)+"/_attr/gidnumber", token, []string{}, nil)
+	return err
+}

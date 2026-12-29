@@ -16,7 +16,7 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - Append-only JSONL supplemental mutation audit
 - Embedded Tabler 1.4.0 and HTMX 2.0.10; no runtime CDN or Node dependency
 - OAuth2/OIDC public and confidential client administration with rename, scopes, claims, redirects, deliberate secret reveal and rotation, and deletion
-- Service-account administration with rename, email, validity, and one-time API-token generation and revocation
+- Service-account administration with rename, email, validity, one-time password generation, session revocation, and one-time API-token generation and revocation
 - SSH public-key validation (including FIDO2 `sk-*` keys) and local SHA-256 fingerprints for people and service accounts
 - Unix extension for people, groups, and service accounts without Unix-password controls
 - Per-session five-minute recent reauthentication for sensitive actions
@@ -25,7 +25,7 @@ It is not a general IAM platform, Keycloak/authentik replacement, REST explorer,
 - Kanidm user-session listing and revocation
 - Recycle-bin inspection and restoration
 
-Administrator-assisted credential changes are disabled by default; native Kanidm recovery intents are the recommended recovery path. The panel does not generate service-account passwords, edit arbitrary attributes, expose raw endpoints, or manage Unix passwords.
+Administrator-assisted credential changes are disabled by default; native Kanidm recovery intents are the recommended recovery path. Service-account password generation is protected by CSRF, recent per-session reauthentication, audit logging, and one-time `no-store` display. The panel does not edit arbitrary attributes or expose raw endpoints.
 
 ## Authentication and isolation
 

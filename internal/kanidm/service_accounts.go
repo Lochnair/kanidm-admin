@@ -92,3 +92,24 @@ func (c *Client) DeleteServiceAccountToken(ctx context.Context, token, id, token
 	_, err := c.do(ctx, http.MethodDelete, "/v1/service_account/"+escape(id)+"/_api_token/"+escape(tokenID), token, nil, nil)
 	return err
 }
+func (c *Client) GetServiceAccountCredentialStatus(ctx context.Context, token, id string) (domain.CredentialStatus, error) {
+	var out domain.CredentialStatus
+	_, err := c.do(ctx, http.MethodGet, "/v1/service_account/"+escape(id)+"/_credential/_status", token, nil, &out)
+	return out, err
+}
+func (c *Client) GenerateServiceAccountPassword(ctx context.Context, token, id string) (string, error) {
+	var secret *string
+	_, err := c.do(ctx, http.MethodGet, "/v1/service_account/"+escape(id)+"/_credential/_generate", token, nil, &secret)
+	if err != nil {
+		return "", err
+	}
+	if secret == nil || *secret == "" {
+		return "", &APIError{
+			Category:    Unexpected,
+			Status:      http.StatusOK,
+			Operation:   "GET /v1/service_account/{id}/_credential/_generate",
+			SafeMessage: "Kanidm did not return a generated password",
+		}
+	}
+	return *secret, nil
+}

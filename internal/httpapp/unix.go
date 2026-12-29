@@ -120,6 +120,21 @@ func (a *App) serviceAccountUnixExtend(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceFlash(w, r, id, "Unix+attributes+enabled")
 }
+func (a *App) serviceAccountUnixResetGID(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/service-accounts/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "service_account.unix.reset_gid", "service_account", id, nil, func() error {
+		return a.client.ResetServiceAccountUnixGID(r.Context(), item.Token, id)
+	}); err != nil {
+		a.mutationError(w, r, "Reset service account GID", "service_accounts", err, safeError(err))
+		return
+	}
+	serviceFlash(w, r, id, "Service+account+GID+reset+to+default")
+}
 func (a *App) groupUnixExtend(w http.ResponseWriter, r *http.Request) {
 	item := current(r)
 	id := r.PathValue("id")

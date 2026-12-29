@@ -2,7 +2,10 @@ package kanidm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -41,4 +44,51 @@ func TestServiceAccountPayloads(t *testing.T) {
 	if !strings.Contains(joined, `"entry_managed_by":["admins"]`) || !strings.Contains(joined, `"read_write":false`) {
 		t.Fatalf("payload mismatch:\n%s", joined)
 	}
+}
+
+func TestServiceAccountCredentialEndpoints(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/service_account/svc/_credential/_status":
+			json.NewEncoder(w).Encode(map[string]any{
+				"creds": []any{
+					map[string]any{"uuid": "00000000-0000-4000-8000-000000000099", "type_": "GeneratedPassword"},
+				},
+			})
+		case "/v1/service_account/svc/_credential/_generate":
+			json.NewEncoder(w).Encode("generated-sa-secret")
+		case "/v1/service_account/empty/_credential/_generate":
+			w.Write([]byte("null"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := New(srv.URL, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := client.GetServiceAccountCredentialStatus(context.Background(), "bob-uat", "svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Credentials) != 1 || status.Credentials[0].Type.Kind != "GeneratedPassword" {
+		t.Fatalf("unexpected credential status: %#v", status)
+	}
+	secret, err := client.GenerateServiceAccountPassword(context.Background(), "bob-uat", "svc")
+	if err != nil || secret != "generated-sa-secret" {
+		t.Fatalf("generated password: %q %v", secret, err)
+	}
+	if _, err := client.GenerateServiceAccountPassword(context.Background(), "bob-uat", "empty"); err == nil {
+		t.Fatal("expected error for null generated password")
+	}
+	joined := strings.Join(calls, "\n")
+	requireCaptured(t, joined,
+		"GET /v1/service_account/svc/_credential/_status Bearer bob-uat",
+		"GET /v1/service_account/svc/_credential/_generate Bearer bob-uat",
+	)
 }

@@ -75,9 +75,11 @@ type ServiceAccountsData struct {
 }
 type ServiceAccountData struct {
 	LayoutData
-	Account domain.ServiceAccount
-	Tokens  []domain.ServiceAccountToken
-	Groups  []domain.Group
+	Account                     domain.ServiceAccount
+	Tokens                      []domain.ServiceAccountToken
+	Groups                      []domain.Group
+	CredentialStatus            domain.CredentialStatus
+	CredentialStatusUnavailable bool
 }
 type ReauthData struct {
 	LayoutData
@@ -85,8 +87,8 @@ type ReauthData struct {
 }
 type SecretData struct {
 	LayoutData
-	Kind, Secret, BackURL string
-	OneTime               bool
+	Kind, Secret, BackURL, Warning string
+	OneTime                        bool
 }
 
 func rawAttrs(attrs map[string][]string) string {

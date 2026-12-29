@@ -44,7 +44,7 @@ User-session revocation uses the exact UUID and DELETE method validated from the
 
 ## Known boundaries
 
-Attested passkey mutation, deprecated security-key enrollment, service-account generated passwords, Unix passwords, and OAuth2 compatibility downgrades are unsupported. Deprecated security keys and attested passkeys are read-only when returned. Operators whose accounts offer only unsupported login methods cannot sign in.
+Attested passkey mutation, deprecated security-key enrollment, and OAuth2 compatibility downgrades are unsupported. Deprecated security keys and attested passkeys are read-only when returned. Operators whose accounts offer only unsupported login methods cannot sign in. Service-account password generation requires CSRF validation, recent per-session reauthentication, audit preflight, and one-time `no-store` display; generated passwords are never logged or written to the audit sink.
 
 Delete-person and delete-group behavior was validated against Kanidm 1.12.4: REST delete moves the entry to Kanidm's recycle bin and requires typed confirmation and recent per-session reauthentication. Restoration is available, but restored references and privileges follow Kanidm behavior. Generic attributes and group policy objects remain omitted.
 

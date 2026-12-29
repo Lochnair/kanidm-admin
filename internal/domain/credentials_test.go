@@ -8,11 +8,14 @@ import (
 
 func TestCredentialProtocolRepresentations(t *testing.T) {
 	var status CredentialStatus
-	if err := json.Unmarshal([]byte(`{"creds":[{"uuid":"00000000-0000-0000-0000-000000000001","type_":{"PasswordMfa":[["phone"],["legacy-key"],6]}},{"uuid":"00000000-0000-0000-0000-000000000002","type_":{"Passkey":["laptop"]}}]}`), &status); err != nil {
+	if err := json.Unmarshal([]byte(`{"creds":[{"uuid":"00000000-0000-0000-0000-000000000001","type_":{"PasswordMfa":[["phone"],["legacy-key"],6]}},{"uuid":"00000000-0000-0000-0000-000000000002","type_":{"Passkey":["laptop"]}},{"uuid":"00000000-0000-0000-0000-000000000003","type_":"GeneratedPassword"}]}`), &status); err != nil {
 		t.Fatal(err)
 	}
 	if got := status.Credentials[0].Type; got.Kind != "PasswordMfa" || got.BackupCodeCount != 6 || got.TOTPLabels[0] != "phone" || got.SecurityKeyLabels[0] != "legacy-key" {
 		t.Fatalf("unexpected MFA detail: %#v", got)
+	}
+	if got := status.Credentials[2]; got.UUID != "00000000-0000-0000-0000-000000000003" || got.Type.Kind != "GeneratedPassword" {
+		t.Fatalf("unexpected generated password detail: %#v", got)
 	}
 	var reg CURegState
 	if err := json.Unmarshal([]byte(`{"TotpCheck":{"accountname":"Alice Example","issuer":"Example ID","secret":[1,2,3],"algo":"sha256","step":30,"digits":6}}`), &reg); err != nil {

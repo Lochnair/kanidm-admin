@@ -1,12 +1,14 @@
 package httpapp
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Lochnair/kanidm-admin/v2/internal/domain"
+	"github.com/Lochnair/kanidm-admin/v2/internal/kanidm"
 	"github.com/Lochnair/kanidm-admin/v2/web/templates"
 )
 
@@ -62,7 +64,16 @@ func (a *App) serviceAccountDetail(w http.ResponseWriter, r *http.Request) {
 		a.renderError(w, r, "Service account", "service_accounts", notFound(err))
 		return
 	}
-	data := templates.ServiceAccountData{LayoutData: a.layout(r, account.DisplayName, "service_accounts"), Account: *account, Tokens: tokens, Groups: groups}
+	item := current(r)
+	credStatus, credErr := a.client.GetServiceAccountCredentialStatus(r.Context(), item.Token, account.Name)
+	data := templates.ServiceAccountData{
+		LayoutData:                  a.layout(r, account.DisplayName, "service_accounts"),
+		Account:                     *account,
+		Tokens:                      tokens,
+		Groups:                      groups,
+		CredentialStatus:            credStatus,
+		CredentialStatusUnavailable: credErr != nil,
+	}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.ServiceAccountDetail(data))
 }
@@ -222,4 +233,55 @@ func (a *App) serviceAccountTokenRevoke(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	serviceFlash(w, r, id, "API+token+revoked")
+}
+func (a *App) serviceAccountCredentialGenerate(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/service-accounts/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	if err := a.audit.Check(); err != nil {
+		a.mutationError(w, r, "Generate service account password", "service_accounts", err, safeError(err))
+		return
+	}
+	item := current(r)
+	const action = "service_account.credential.generate"
+	secret, err := a.client.GenerateServiceAccountPassword(r.Context(), item.Token, id)
+	result, category := "success", "ok"
+	if err != nil {
+		result, category = "failure", categoryOf(err)
+	}
+	auditErr := a.audit.Record(a.event(r, item, action, "service_account", id, result, category, nil))
+	logArgs := []any{"request_id", rid(r), "operator_uuid", item.UserUUID, "operator_spn", item.Principal, "action", action, "target_type", "service_account", "target_id", id, "result", result, "api_category", category}
+	var apiErr *kanidm.APIError
+	if errors.As(err, &apiErr) {
+		logArgs = append(logArgs, "status", apiErr.Status, "operation", apiErr.Operation)
+		if apiErr.Code != "" {
+			logArgs = append(logArgs, "kanidm_error", apiErr.Code)
+		}
+	}
+	a.logger.Info("administrative mutation", logArgs...)
+	if err != nil {
+		if auditErr != nil {
+			a.logger.Error("post-mutation audit write failed", "request_id", rid(r), "action", action, "target_id", id, "error", auditErr)
+		}
+		a.mutationError(w, r, "Generate service account password", "service_accounts", err, safeError(err))
+		return
+	}
+	var warning string
+	if auditErr != nil {
+		a.logger.Error("post-mutation audit write failed after password generation", "request_id", rid(r), "action", action, "target_id", id, "error", auditErr)
+		warning = "The service-account password was generated in Kanidm, but recording the audit log entry failed. Copy this password now and check the audit log sink."
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	data := templates.SecretData{
+		LayoutData: a.layout(r, "Generated service account password", "service_accounts"),
+		Kind:       "Service-account generated password",
+		Secret:     secret,
+		BackURL:    backURL,
+		Warning:    warning,
+		OneTime:    true,
+	}
+	a.render(w, r, http.StatusOK, templates.Secret(data))
 }
