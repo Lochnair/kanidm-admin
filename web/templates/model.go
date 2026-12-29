@@ -34,10 +34,15 @@ type PeopleData struct {
 }
 type PersonData struct {
 	LayoutData
-	Person        domain.Person
-	SSHKeys       []domain.SSHKey
-	Unix          domain.UnixAccountAttributes
-	ConfirmDelete bool
+	Person                  domain.Person
+	SSHKeys                 []domain.SSHKey
+	Unix                    domain.UnixAccountAttributes
+	Certificates            []domain.ClientCertificateStatus
+	CertificatesUnavailable bool
+	AppPasswords            []domain.ApplicationPassword
+	AppPasswordsUnavailable bool
+	Applications            []domain.ScimApplication
+	ConfirmDelete           bool
 }
 type GroupsData struct {
 	LayoutData

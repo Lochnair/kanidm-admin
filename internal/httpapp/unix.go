@@ -48,6 +48,64 @@ func (a *App) personUnixExtend(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/people/"+url.PathEscape(id)+"?flash=Unix+attributes+enabled", http.StatusSeeOther)
 }
+
+func (a *App) personUnixPasswordSet(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/people/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	password := r.FormValue("password")
+	confirmation := r.FormValue("confirmation")
+	if password == "" {
+		a.mutationError(w, r, "Set POSIX password", "people", validationError(), "Password is required.")
+		return
+	}
+	if password != confirmation {
+		a.mutationError(w, r, "Set POSIX password", "people", validationError(), "Password confirmation did not match.")
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "person.unix.password.set", "person", id, nil, func() error {
+		return a.client.SetPersonUnixPassword(r.Context(), item.Token, id, password)
+	}); err != nil {
+		a.mutationError(w, r, "Set POSIX password", "people", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, backURL+"?flash=POSIX+password+updated", http.StatusSeeOther)
+}
+
+func (a *App) personUnixPasswordDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/people/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "person.unix.password.delete", "person", id, nil, func() error {
+		return a.client.DeletePersonUnixPassword(r.Context(), item.Token, id)
+	}); err != nil {
+		a.mutationError(w, r, "Remove POSIX password", "people", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, backURL+"?flash=POSIX+password+removed", http.StatusSeeOther)
+}
+
+func (a *App) personUnixResetGID(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	backURL := "/people/" + url.PathEscape(id)
+	if !a.requireRecent(w, r, backURL) {
+		return
+	}
+	item := current(r)
+	if err := a.mutate(r, item, "person.unix.reset_gid", "person", id, nil, func() error {
+		return a.client.ResetPersonUnixGID(r.Context(), item.Token, id)
+	}); err != nil {
+		a.mutationError(w, r, "Reset person GID", "people", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, backURL+"?flash=Person+GID+reset+to+default", http.StatusSeeOther)
+}
 func (a *App) serviceAccountUnixExtend(w http.ResponseWriter, r *http.Request) {
 	item := current(r)
 	id := r.PathValue("id")

@@ -84,7 +84,17 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /people/{id}/ssh-keys", a.personSSHKeyAdd)
 	protected.HandleFunc("POST /people/{id}/ssh-keys/{tag}/delete", a.personSSHKeyDelete)
 	protected.HandleFunc("POST /people/{id}/unix", a.personUnixExtend)
+	protected.HandleFunc("POST /people/{id}/unix/password", a.personUnixPasswordSet)
+	protected.HandleFunc("POST /people/{id}/unix/password/delete", a.personUnixPasswordDelete)
+	protected.HandleFunc("POST /people/{id}/unix/reset-gid", a.personUnixResetGID)
+	protected.HandleFunc("POST /people/{id}/radius/reveal", a.personRadiusReveal)
+	protected.HandleFunc("POST /people/{id}/radius/generate", a.personRadiusGenerate)
+	protected.HandleFunc("POST /people/{id}/radius/delete", a.personRadiusDelete)
+	protected.HandleFunc("POST /people/{id}/certificate", a.personCertificateCreate)
+	protected.HandleFunc("POST /people/{id}/applications/passwords", a.personApplicationPasswordCreate)
+	protected.HandleFunc("POST /people/{id}/applications/passwords/{apppwd_uuid}/delete", a.personApplicationPasswordDelete)
 	protected.HandleFunc("GET /people/{id}/credentials", a.personCredentials)
+	protected.HandleFunc("POST /people/{id}/credentials/softlock-reset", a.personSoftlockReset)
 	protected.HandleFunc("POST /people/{id}/credentials/recovery-link", a.credentialRecoveryLink)
 	protected.HandleFunc("POST /people/{id}/credentials/recovery-email", a.credentialRecoveryEmail)
 	protected.HandleFunc("POST /people/{id}/credentials/update/start", a.credentialUpdateStart)
@@ -594,9 +604,23 @@ func (a *App) personDetail(w http.ResponseWriter, r *http.Request) {
 		a.renderError(w, r, "Person", "people", notFound(err))
 		return
 	}
-	keys, _ := a.client.ListPersonSSHKeys(r.Context(), current(r).Token, person.Name)
+	token := current(r).Token
+	keys, _ := a.client.ListPersonSSHKeys(r.Context(), token, person.Name)
 	unix, _ := domain.UnixAccountFromAttrs(person.Attrs)
-	data := templates.PersonData{LayoutData: a.layout(r, person.DisplayName, "people"), Person: *person, SSHKeys: keys, Unix: unix}
+	certs, certErr := a.client.GetPersonCertificates(r.Context(), token, person.Name)
+	appPasswords, appPasswordsErr := a.client.ListPersonApplicationPasswords(r.Context(), token, person.Name)
+	apps, _ := a.client.ListScimApplications(r.Context(), token)
+	data := templates.PersonData{
+		LayoutData:              a.layout(r, person.DisplayName, "people"),
+		Person:                  *person,
+		SSHKeys:                 keys,
+		Unix:                    unix,
+		Certificates:            certs,
+		CertificatesUnavailable: certErr != nil,
+		AppPasswords:            appPasswords,
+		AppPasswordsUnavailable: appPasswordsErr != nil,
+		Applications:            apps,
+	}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.PersonDetail(data))
 }

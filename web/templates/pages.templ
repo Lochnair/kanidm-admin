@@ -260,6 +260,8 @@ templ PersonDetail(data PersonData) {
 		<div class="row row-cards mt-1">@SSHKeysCard("person", data.Person.Name, data.SSHKeys, data.Session.CSRF)
 <div class="col-lg-6">@UnixAccountCard("person", data.Person.Name, data.Unix, data.Session.CSRF)
 </div></div>
+		<div class="row row-cards mt-1"><div class="col-lg-6">@RadiusCard(data.Person.Name, data.Session.CSRF)</div><div class="col-lg-6">@ClientCertificateCard(data.Person.Name, data.Certificates, data.CertificatesUnavailable, data.Session.CSRF)</div></div>
+		<div class="row row-cards mt-1"><div class="col-12">@ApplicationPasswordsCard(data.Person.Name, data.AppPasswords, data.AppPasswordsUnavailable, data.Applications, data.Session.CSRF)</div></div>
 	}
 }
 
