@@ -348,6 +348,7 @@ templ GroupDetail(data GroupData) {
 						</div>
 					}
 				</div>
+				@GroupBulkMembershipCard(data.Group, data.Session.CSRF)
 			</div>
 			<div class="col-lg-5">
 				<div class="card">
@@ -366,8 +367,10 @@ templ GroupDetail(data GroupData) {
 				<div class="card mt-3"><div class="card-header"><h2 class="card-title">Details</h2></div><div class="card-body"><dl><dt>UUID</dt><dd><code>{ data.Group.ID }</code></dd><dt>Display name</dt><dd>{ display(data.Group.DisplayName, "—") }</dd><dt>Description</dt><dd>{ display(data.Group.Description, "—") }</dd><dt>Email</dt><dd>{ display(strings.Join(data.Group.Emails, ", "), "—") }</dd><dt>Managed by</dt><dd>{ display(data.Group.ManagedBy, "—") }</dd></dl></div></div>
 			</div>
 		</div>
-		<div class="row mt-3"><div class="col-lg-6">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)
-</div></div>
+		<div class="row row-cards mt-1">
+			<div class="col-lg-7">@GroupAccountPolicyCard(data.Group.Name, data.AccountPolicy, data.Session.CSRF)</div>
+			<div class="col-lg-5">@UnixGroupCard(data.Group.Name, data.Unix, data.Session.CSRF)</div>
+		</div>
 	}
 }
 

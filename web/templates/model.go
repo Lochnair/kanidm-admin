@@ -46,10 +46,11 @@ type GroupsData struct {
 }
 type GroupData struct {
 	LayoutData
-	Group      domain.Group
-	Candidates []domain.Person
-	Groups     []domain.Group
-	Unix       domain.UnixGroupAttributes
+	Group         domain.Group
+	Candidates    []domain.Person
+	Groups        []domain.Group
+	Unix          domain.UnixGroupAttributes
+	AccountPolicy domain.GroupAccountPolicy
 }
 
 type OAuth2ClientsData struct {

@@ -77,3 +77,15 @@ func (a *App) groupUnixExtend(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/groups/"+url.PathEscape(id)+"?flash=Unix+attributes+enabled", http.StatusSeeOther)
 }
+
+func (a *App) groupUnixResetGID(w http.ResponseWriter, r *http.Request) {
+	item := current(r)
+	id := r.PathValue("id")
+	if err := a.mutate(r, item, "group.unix.reset_gid", "group", id, nil, func() error {
+		return a.client.ResetGroupUnixGID(r.Context(), item.Token, id)
+	}); err != nil {
+		a.mutationError(w, r, "Reset group GID", "groups", err, safeError(err))
+		return
+	}
+	http.Redirect(w, r, "/groups/"+url.PathEscape(id)+"?flash=Group+GID+reset+to+default", http.StatusSeeOther)
+}

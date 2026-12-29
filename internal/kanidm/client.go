@@ -399,3 +399,11 @@ func (c *Client) RemoveGroupMember(ctx context.Context, token, groupID, memberID
 	_, err := c.do(ctx, http.MethodDelete, "/v1/group/"+escape(groupID)+"/_attr/member", token, []string{memberID}, nil)
 	return err
 }
+func (c *Client) SetGroupMembers(ctx context.Context, token, groupID string, members []string) error {
+	_, err := c.do(ctx, http.MethodPut, "/v1/group/"+escape(groupID)+"/_attr/member", token, members, nil)
+	return err
+}
+func (c *Client) PurgeGroupMembers(ctx context.Context, token, groupID string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/v1/group/"+escape(groupID)+"/_attr/member", token, []string{}, nil)
+	return err
+}

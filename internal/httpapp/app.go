@@ -116,7 +116,13 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /groups/{id}/delete", a.groupDelete)
 	protected.HandleFunc("POST /groups/{id}/members/add", a.groupMemberAdd)
 	protected.HandleFunc("POST /groups/{id}/members/remove", a.groupMemberRemove)
+	protected.HandleFunc("POST /groups/{id}/members/set", a.groupMembersSet)
+	protected.HandleFunc("POST /groups/{id}/members/purge", a.groupMembersPurge)
 	protected.HandleFunc("POST /groups/{id}/unix", a.groupUnixExtend)
+	protected.HandleFunc("POST /groups/{id}/unix/reset-gid", a.groupUnixResetGID)
+	protected.HandleFunc("POST /groups/{id}/account-policy/enable", a.groupAccountPolicyEnable)
+	protected.HandleFunc("POST /groups/{id}/account-policy/update", a.groupAccountPolicyUpdate)
+	protected.HandleFunc("POST /groups/{id}/account-policy/reset", a.groupAccountPolicyReset)
 	protected.HandleFunc("GET /oauth2", a.oauth2List)
 	protected.HandleFunc("GET /oauth2/new", a.oauth2New)
 	protected.HandleFunc("POST /oauth2", a.oauth2Create)
@@ -864,7 +870,8 @@ func (a *App) groupDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	people, _ := a.client.ListPeople(r.Context(), item.Token)
 	unix, _ := domain.UnixGroupFromAttrs(group.Attrs)
-	data := templates.GroupData{LayoutData: a.layout(r, group.Name, "groups"), Group: *group, Candidates: people, Unix: unix}
+	policy, _ := domain.GroupAccountPolicyFromAttrs(group.Attrs)
+	data := templates.GroupData{LayoutData: a.layout(r, group.Name, "groups"), Group: *group, Candidates: people, Unix: unix, AccountPolicy: policy}
 	data.Flash = r.URL.Query().Get("flash")
 	a.render(w, r, http.StatusOK, templates.GroupDetail(data))
 }
