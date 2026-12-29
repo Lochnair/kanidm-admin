@@ -154,7 +154,7 @@ func OAuth2ClientFromEntry(e Entry) (OAuth2Client, error) {
 		names []string
 	}{
 		{&out.ID, []string{"uuid"}}, {&out.Name, []string{"name", "oauth2rsname", "oauth2_rs_name"}},
-		{&out.DisplayName, []string{"displayname"}}, {&out.ClientID, []string{"oauth2clientid", "oauth2_client_id"}},
+		{&out.DisplayName, []string{"displayname"}}, {&out.ClientID, []string{"oauth2clientid", "oauth2_client_id", "oauth2_rs_name", "oauth2rsname", "name"}},
 		{&out.LandingURL, []string{"oauth2rsoriginlanding", "oauth2_rs_origin_landing"}},
 	}
 	for _, field := range fields {

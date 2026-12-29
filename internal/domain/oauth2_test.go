@@ -21,6 +21,37 @@ func TestOAuth2ClientFromEntryRejectsMultipleScalarValues(t *testing.T) {
 	}
 }
 
+func TestOAuth2ClientFromEntryUsesRSNameAsClientID(t *testing.T) {
+	entry := Entry{Attrs: map[string][]string{
+		"uuid":                     {"id"},
+		"oauth2_rs_name":           {"gitea"},
+		"displayname":              {"Gitea"},
+		"class":                    {"oauth2_resource_server_basic"},
+		"oauth2_rs_origin_landing": {"https://git.example/"},
+	}}
+	client, err := OAuth2ClientFromEntry(entry)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.Name != "gitea" || client.ClientID != "gitea" {
+		t.Fatalf("expected Name and ClientID to be gitea, got Name=%q ClientID=%q", client.Name, client.ClientID)
+	}
+
+	nameOnly := Entry{Attrs: map[string][]string{
+		"uuid":        {"id"},
+		"name":        {"horizon"},
+		"displayname": {"Horizon"},
+		"class":       {"oauth2_resource_server_basic"},
+	}}
+	client, err = OAuth2ClientFromEntry(nameOnly)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.ClientID != "horizon" {
+		t.Fatalf("expected ClientID to fall back to name, got %q", client.ClientID)
+	}
+}
+
 func TestValidateHTTPURL(t *testing.T) {
 	if err := ValidateHTTPURL("https://app.example/callback", false); err != nil {
 		t.Fatal(err)
