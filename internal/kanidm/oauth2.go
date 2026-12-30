@@ -195,6 +195,10 @@ func (c *Client) RevokeOAuth2CryptoKey(ctx context.Context, token, name, keyID s
 var multipartQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
 
 func (c *Client) SetOAuth2Image(ctx context.Context, token, name, filename, contentType string, data []byte) error {
+	return c.postMultipartImage(ctx, token, "/v1/oauth2/"+escape(name)+"/_image", filename, contentType, data)
+}
+
+func (c *Client) postMultipartImage(ctx context.Context, token, path, filename, contentType string, data []byte) error {
 	if len(data) == 0 || strings.TrimSpace(contentType) == "" {
 		return errors.New("image data and content type are required")
 	}
@@ -213,7 +217,6 @@ func (c *Client) SetOAuth2Image(ctx context.Context, token, name, filename, cont
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	path := "/v1/oauth2/" + escape(name) + "/_image"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path), &body)
 	if err != nil {
 		return err

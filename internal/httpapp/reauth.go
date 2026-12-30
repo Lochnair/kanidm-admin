@@ -17,7 +17,7 @@ func safeReturn(value string) string {
 	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\r\n") {
 		return "/"
 	}
-	for _, prefix := range []string{"/oauth2", "/service-accounts", "/people", "/groups", "/credential-updates", "/recycle-bin"} {
+	for _, prefix := range []string{"/oauth2", "/service-accounts", "/people", "/groups", "/credential-updates", "/recycle-bin", "/system"} {
 		if value == prefix || strings.HasPrefix(value, prefix+"/") {
 			return value
 		}

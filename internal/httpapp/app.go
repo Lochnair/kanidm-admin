@@ -176,6 +176,23 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("GET /recycle-bin", a.recycleBinList)
 	protected.HandleFunc("GET /recycle-bin/{id}", a.recycleBinDetail)
 	protected.HandleFunc("POST /recycle-bin/{id}/revive", a.recycleBinRevive)
+	protected.HandleFunc("GET /system", a.systemIndex)
+	protected.HandleFunc("GET /system/domain", a.systemDomain)
+	protected.HandleFunc("POST /system/domain/displayname", a.systemDomainDisplayName)
+	protected.HandleFunc("POST /system/domain/ldap-basedn", a.systemDomainLDAPBaseDN)
+	protected.HandleFunc("POST /system/domain/ldap-queryable-attrs", a.systemDomainLDAPQueryableAttrs)
+	protected.HandleFunc("POST /system/domain/ldap-unix-pw-bind", a.systemDomainLDAPAllowUnixPWBind)
+	protected.HandleFunc("POST /system/domain/account-recovery", a.systemDomainAllowAccountRecovery)
+	protected.HandleFunc("POST /system/domain/easter-eggs", a.systemDomainAllowEasterEggs)
+	protected.HandleFunc("POST /system/domain/image", a.systemDomainImageUpload)
+	protected.HandleFunc("POST /system/domain/image/delete", a.systemDomainImageDelete)
+	protected.HandleFunc("POST /system/domain/keys/revoke", a.systemDomainKeyRevoke)
+	protected.HandleFunc("GET /system/security", a.systemSecurity)
+	protected.HandleFunc("POST /system/security/badlist/upload", a.systemBadlistUpload)
+	protected.HandleFunc("POST /system/security/denied-names/append", a.systemDeniedNamesAppend)
+	protected.HandleFunc("POST /system/security/denied-names/remove", a.systemDeniedNamesRemove)
+	protected.HandleFunc("GET /system/features", a.systemFeatures)
+	protected.HandleFunc("POST /system/features/{id}/toggle", a.systemFeatureToggle)
 	mux.Handle("/", a.requireSession(protected))
 	a.handler = a.securityHeaders(a.requestIDs(a.originGuard(a.bodyLimit(mux))))
 	return a, nil
@@ -319,7 +336,15 @@ func (a *App) requireSession(next http.Handler) http.Handler {
 					a.errorText(w, http.StatusForbidden, "CSRF validation failed")
 					return
 				}
-			} else if err := r.ParseForm(); err != nil || !csrfValid(r.Form.Get("csrf"), item.CSRF) {
+			} else if err := r.ParseForm(); err != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(err, &maxErr) {
+					a.errorText(w, http.StatusRequestEntityTooLarge, "Request body too large")
+					return
+				}
+				a.errorText(w, http.StatusForbidden, "CSRF validation failed")
+				return
+			} else if !csrfValid(r.Form.Get("csrf"), item.CSRF) {
 				a.errorText(w, http.StatusForbidden, "CSRF validation failed")
 				return
 			}

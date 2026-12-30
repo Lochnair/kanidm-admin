@@ -36,6 +36,7 @@ templ Layout(data LayoutData) {
 								<a class={ "nav-link", templ.KV("active", data.Active == "oauth2") } href="/oauth2">OAuth2 Clients</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "service_accounts") } href="/service-accounts">Service Accounts</a>
 								<a class={ "nav-link", templ.KV("active", data.Active == "recycle_bin") } href="/recycle-bin">Recycle Bin</a>
+								<a class={ "nav-link", templ.KV("active", data.Active == "system") } href="/system">System</a>
 							</nav>
 							<div class="navbar-nav operator-nav flex-row align-items-center gap-2 ms-auto">
 								<span class="text-secondary d-none d-md-inline">{ display(data.Session.DisplayName, data.Session.Principal) }</span>

@@ -17,7 +17,7 @@ var templateFuncs = template.FuncMap{
 
 func htmlComponent(name, source string, data any) templ.Component {
 	return templ.ComponentFunc(func(_ context.Context, w io.Writer) error {
-		t, err := template.New(name).Funcs(templateFuncs).Funcs(oauth2TemplateFuncs).Funcs(serviceAccountTemplateFuncs).Funcs(sshKeyTemplateFuncs).Funcs(unixTemplateFuncs).Parse(source)
+		t, err := template.New(name).Funcs(templateFuncs).Funcs(oauth2TemplateFuncs).Funcs(serviceAccountTemplateFuncs).Funcs(sshKeyTemplateFuncs).Funcs(unixTemplateFuncs).Funcs(systemTemplateFuncs).Parse(source)
 		if err != nil {
 			return err
 		}
