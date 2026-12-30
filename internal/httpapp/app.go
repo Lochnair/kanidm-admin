@@ -35,23 +35,44 @@ const sessionKey contextKey = "session"
 const requestIDKey contextKey = "request_id"
 
 type App struct {
-	cfg       config.Config
-	client    *kanidm.Client
-	auth      *auth.Service
-	sessions  *session.Store
-	audit     *audit.Recorder
-	logger    *slog.Logger
-	version   string
-	limiter   *loginLimiter
-	ipLimiter *loginLimiter
-	trusted   []*net.IPNet
-	flows     *credentialupdate.Store
-	handler   http.Handler
+	cfg          config.Config
+	client       *kanidm.Client
+	auth         *auth.Service
+	sessions     *session.Store
+	audit        *audit.Recorder
+	logger       *slog.Logger
+	version      string
+	limiter      *loginLimiter
+	ipLimiter    *loginLimiter
+	trusted      []*net.IPNet
+	flows        *credentialupdate.Store
+	handler      http.Handler
+	cancelCtx    context.Context
+	cancelStop   context.CancelFunc
+	cancelQueue  chan credentialupdate.Flow
+	cancelMu     sync.Mutex
+	cancelClosed bool
+	cancelWG     sync.WaitGroup
 }
 
 func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, recorder *audit.Recorder, logger *slog.Logger, version string) (*App, error) {
-	a := &App{cfg: cfg, client: client, auth: auth.New(client), sessions: sessions, audit: recorder, logger: logger, version: version, limiter: newLoginLimiter(10), ipLimiter: newLoginLimiter(30), flows: credentialupdate.NewStore(10*time.Minute, 30*time.Minute)}
-	sessions.SetDeleteHook(func(item session.Session) { go a.cancelFlowsForSession(item.ID) })
+	cancelCtx, cancelStop := context.WithCancel(context.Background())
+	a := &App{
+		cfg:        cfg,
+		client:     client,
+		auth:       auth.New(client),
+		sessions:   sessions,
+		audit:      recorder,
+		logger:     logger,
+		version:    version,
+		limiter:    newLoginLimiter(10),
+		ipLimiter:  newLoginLimiter(30),
+		flows:       credentialupdate.NewStore(10*time.Minute, 30*time.Minute),
+		cancelCtx:   cancelCtx,
+		cancelStop:  cancelStop,
+		cancelQueue: make(chan credentialupdate.Flow, flowCancelQueueSize),
+	}
+	sessions.SetDeleteHook(func(item session.Session) { a.enqueueSessionFlowCancel(item.ID) })
 	for _, raw := range cfg.TrustedProxyCIDRs {
 		_, network, _ := net.ParseCIDR(raw)
 		a.trusted = append(a.trusted, network)
@@ -60,6 +81,7 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	if err != nil {
 		return nil, err
 	}
+	a.startFlowCancelWorkers()
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	mux.HandleFunc("GET /healthz", a.health)

@@ -2,6 +2,7 @@ package httpapp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -148,6 +149,11 @@ func newPanelConfig(t *testing.T, kanidmURL string, recorder *audit.Recorder, co
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		app.CloseCredentialFlows(ctx)
+	})
 	return testPanel{server: httptest.NewServer(app.Handler()), store: store, cfg: cfg, logs: &logs, app: app}
 }
 
@@ -449,6 +455,11 @@ func TestCSRFOriginAndUntrustedForwarding(t *testing.T) {
 	req.Header.Set("X-Forwarded-For", "203.0.113.9")
 	clientObj, _ := kanidm.New(ks.URL, "", false)
 	app, _ := New(p.cfg, clientObj, p.store, audit.New("", true), slog.Default(), "test")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		app.CloseCredentialFlows(ctx)
+	})
 	if got := app.clientIP(req); got != "192.0.2.10" {
 		t.Fatalf("trusted untrusted forwarded IP: %s", got)
 	}
