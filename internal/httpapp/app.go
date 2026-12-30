@@ -212,6 +212,9 @@ func New(cfg config.Config, client *kanidm.Client, sessions *session.Store, reco
 	protected.HandleFunc("POST /system/sync/{id}/force-refresh", a.systemSyncAccountForceRefresh)
 	protected.HandleFunc("POST /system/sync/{id}/finalise", a.systemSyncAccountFinalise)
 	protected.HandleFunc("POST /system/sync/{id}/terminate", a.systemSyncAccountTerminate)
+	protected.HandleFunc("GET /system/graph", a.systemGraph)
+	protected.HandleFunc("GET /system/identify-user", a.systemIdentifyUser)
+	protected.HandleFunc("POST /system/identify-user", a.systemIdentifyUserSubmit)
 	mux.Handle("/", a.requireSession(protected))
 	a.handler = a.securityHeaders(a.requestIDs(a.originGuard(a.bodyLimit(mux))))
 	return a, nil

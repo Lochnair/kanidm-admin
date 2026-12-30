@@ -30,6 +30,8 @@ var SystemTabs = []SystemTab{
 	{ID: "messages", Label: "Message Queue", Href: "/system/messages"},
 	{ID: "applications", Label: "Applications", Href: "/system/applications"},
 	{ID: "sync", Label: "Sync Accounts", Href: "/system/sync"},
+	{ID: "graph", Label: "Graph", Href: "/system/graph"},
+	{ID: "identify-user", Label: "Identify User", Href: "/system/identify-user"},
 }
 
 type SystemDomainData struct {
