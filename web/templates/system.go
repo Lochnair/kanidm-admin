@@ -23,11 +23,13 @@ type SystemTab struct {
 }
 
 // SystemTabs defines the sub-navigation tabs under /system.
-// Additional system areas (Message Queue, Applications, Sync Accounts) can append entries here.
 var SystemTabs = []SystemTab{
 	{ID: "domain", Label: "Domain", Href: "/system/domain"},
 	{ID: "security", Label: "Security & Lists", Href: "/system/security"},
 	{ID: "features", Label: "Features", Href: "/system/features"},
+	{ID: "messages", Label: "Message Queue", Href: "/system/messages"},
+	{ID: "applications", Label: "Applications", Href: "/system/applications"},
+	{ID: "sync", Label: "Sync Accounts", Href: "/system/sync"},
 }
 
 type SystemDomainData struct {

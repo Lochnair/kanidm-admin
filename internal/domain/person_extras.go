@@ -44,6 +44,15 @@ type ScimApplication struct {
 	ID          string
 	Name        string
 	DisplayName string
+	LinkedGroup string
+	Raw         map[string]any
+}
+
+func (a ScimApplication) TargetID() string {
+	if strings.TrimSpace(a.Name) != "" {
+		return strings.TrimSpace(a.Name)
+	}
+	return strings.TrimSpace(a.ID)
 }
 
 // ParseClientCertificatePEM validates a PEM-encoded X.509 certificate,
@@ -209,6 +218,26 @@ func ParseScimPersonApplicationPasswords(raw map[string]any) []ApplicationPasswo
 	return out
 }
 
+func ParseScimApplication(m map[string]any) (ScimApplication, error) {
+	if len(m) == 0 {
+		return ScimApplication{}, errors.New("empty application response")
+	}
+	app := ScimApplication{
+		ID:          scimString(m, "id", "uuid"),
+		Name:        scimString(m, "name", "userName"),
+		DisplayName: scimString(m, "displayname", "displayName"),
+		LinkedGroup: scimRefValue(m, "linked_group", "linkedGroup"),
+		Raw:         m,
+	}
+	if app.ID == "" && app.Name == "" {
+		return ScimApplication{}, errors.New("application response missing id and name")
+	}
+	if app.DisplayName == "" {
+		app.DisplayName = app.Name
+	}
+	return app, nil
+}
+
 func ParseScimApplications(raw map[string]any) []ScimApplication {
 	if len(raw) == 0 {
 		return nil
@@ -229,16 +258,9 @@ func ParseScimApplications(raw map[string]any) []ScimApplication {
 		if !ok {
 			continue
 		}
-		app := ScimApplication{
-			ID:          scimString(m, "id", "uuid"),
-			Name:        scimString(m, "name", "userName"),
-			DisplayName: scimString(m, "displayname", "displayName"),
-		}
-		if app.ID == "" {
+		app, err := ParseScimApplication(m)
+		if err != nil || app.ID == "" {
 			continue
-		}
-		if app.DisplayName == "" {
-			app.DisplayName = app.Name
 		}
 		out = append(out, app)
 	}
@@ -249,6 +271,37 @@ func ParseScimApplications(raw map[string]any) []ScimApplication {
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+func scimRefValue(m map[string]any, keys ...string) string {
+	for _, key := range keys {
+		v, ok := m[key]
+		if !ok || v == nil {
+			continue
+		}
+		switch val := v.(type) {
+		case string:
+			if trimmed := strings.TrimSpace(val); trimmed != "" {
+				return trimmed
+			}
+		case map[string]any:
+			if s := scimString(val, "display", "value", "ref", "$ref", "uuid", "id"); s != "" {
+				return s
+			}
+		case []any:
+			for _, elem := range val {
+				if s, ok := elem.(string); ok && strings.TrimSpace(s) != "" {
+					return strings.TrimSpace(s)
+				}
+				if sub, ok := elem.(map[string]any); ok {
+					if s := scimString(sub, "display", "value", "ref", "$ref", "uuid", "id"); s != "" {
+						return s
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func scimString(m map[string]any, keys ...string) string {
